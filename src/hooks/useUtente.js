@@ -6,11 +6,13 @@ import { auth, db } from "../firebase";
 export default function useUtente() {
   const [profilo, setProfilo] = useState(null);
   const [contatti, setContatti] = useState(null);
-  const [prontoProfilo, setProntoProfilo] = useState(false);
-  const [prontoContatti, setProntoContatti] = useState(false);
+  const [prontoProfilo, setProntoProfilo] = useState(!auth.currentUser);
+  const [prontoContatti, setProntoContatti] = useState(!auth.currentUser);
 
   useEffect(() => {
-    const uid = auth.currentUser.uid;
+    const uid = auth.currentUser?.uid;
+
+    if (!uid) return undefined;
 
     const annulla1 = onSnapshot(
       doc(db, "users", uid),

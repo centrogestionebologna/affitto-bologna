@@ -1,0 +1,247 @@
+rules_version = '2';
+
+// Regole Firestore per Affitto Bologna.
+// Da pubblicare in Firebase Console > Firestore Database > Regole.
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signed() {
+      return request.auth != null;
+    }
+
+    function hasProfile() {
+      return signed()
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+
+    function me() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+
+    function isAdmin() {
+      return hasProfile() && me().get('role', 'user') == 'admin';
+    }
+
+    function attivo() {
+      return hasProfile() && me().get('banned', false) == false;
+    }
+
+    function chatAperta() {
+      let p = /databases/$(database)/documents/settings/community;
+      return isAdmin()
+        || !exists(p)
+        || (get(p).data.get('chatEnabled', true)
+            && get(p).data.get('chatWriteMode', 'all') == 'all');
+    }
+
+    // Messaggio scritto senza account: resta anonimo e non può contenere
+    // un nome o un id di un utente registrato.
+    function messaggioOspiteValido() {
+      return request.auth == null
+        && request.resource.data.type == 'user'
+        && request.resource.data.guest == true
+        && request.resource.data.senderId == ''
+        && request.resource.data.senderName == ''
+        && request.resource.data.get('senderRole', 'user') == 'user'
+        && request.resource.data.text is string
+        && request.resource.data.text.size() > 0
+        && request.resource.data.text.size() <= 1000
+        && chatAperta();
+    }
+
+    match /users/{uid} {
+      allow read: if signed();
+      allow create: if signed() && request.auth.uid == uid
+        && request.resource.data.role == 'user';
+      allow update: if isAdmin()
+        || (signed() && request.auth.uid == uid
+            && !request.resource.data.diff(resource.data).affectedKeys()
+                .hasAny(['role', 'verified', 'banned', 'reportsCount', 'likes', 'dislikes', 'chatMuted']))
+        || (signed() && request.auth.uid != uid
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['reportsCount'])
+            && request.resource.data.reportsCount == resource.data.get('reportsCount', 0) + 1);
+      allow delete: if isAdmin();
+    }
+
+    // Telefono ed email: privati
+    match /userContacts/{uid} {
+      allow read: if signed() && (request.auth.uid == uid || isAdmin());
+      allow write: if signed() && request.auth.uid == uid;
+    }
+
+    match /settings/{id} {
+      // Le impostazioni della community servono anche agli ospiti
+      // per vedere l'avviso e lo stato della chat.
+      allow get: if id == 'community' || signed();
+      allow list: if signed();
+      allow write: if isAdmin();
+    }
+
+    match /properties/{id} {
+      allow read: if signed();
+      allow create: if attivo() && request.resource.data.ownerId == request.auth.uid;
+      allow update, delete: if signed()
+        && (resource.data.ownerId == request.auth.uid || isAdmin());
+    }
+
+    match /roommateAds/{id} {
+      allow read: if signed();
+      allow create: if attivo() && request.resource.data.ownerId == request.auth.uid;
+      allow update, delete: if signed()
+        && (resource.data.ownerId == request.auth.uid || isAdmin());
+    }
+
+    match /chatMessages/{id} {
+      // Chi non è registrato può leggere solo un'anteprima (ultimi 30 messaggi)
+      allow get: if signed();
+      allow list: if signed() || request.query.limit <= 30;
+
+      allow create: if (
+        attivo()
+        && request.resource.data.senderId == request.auth.uid
+        && request.resource.data.get('guest', false) == false
+        && (
+          request.resource.data.type == 'listing'
+          || (request.resource.data.type == 'user'
+              && request.resource.data.text is string
+              && request.resource.data.text.size() > 0
+              && request.resource.data.text.size() <= 1000
+              && me().get('chatMuted', false) == false
+              && chatAperta())
+        )
+      )
+      || messaggioOspiteValido();
+
+      allow delete: if signed()
+        && (isAdmin() || resource.data.senderId == request.auth.uid);
+    }
+
+    // Contatti veri estratti dai messaggi: il testo pubblico contiene solo
+    // un segnaposto. Li può leggere l'autore, un admin o chi ha una richiesta
+    // di contatto approvata per quel messaggio.
+    match /chatContacts/{messageId} {
+      // Lettura del singolo contatto: serve al click su CONTATTA.
+      allow get: if signed()
+        && (
+          resource.data.authorId == request.auth.uid
+          || resource.data.authorId == ''
+          || isAdmin()
+          || (
+            resource.data.authorId != ''
+            && exists(/databases/$(database)/documents/contactRequests/$(request.auth.uid + '_chat_' + messageId))
+            && get(/databases/$(database)/documents/contactRequests/$(request.auth.uid + '_chat_' + messageId)).data.status == 'approved'
+          )
+        );
+
+      // Nessuna lettura massiva della collezione da parte degli utenti.
+      allow list: if signed()
+        && (resource.data.authorId == request.auth.uid || isAdmin());
+
+      allow create: if (
+        (
+          request.auth == null
+          && request.resource.data.authorId == ''
+          && request.resource.data.authorIsGuest == true
+          && request.resource.data.messageId == messageId
+          && request.resource.data.contacts is list
+          && request.resource.data.contacts.size() > 0
+          && getAfter(/databases/$(database)/documents/chatMessages/$(messageId)).data.senderId == ''
+          && getAfter(/databases/$(database)/documents/chatMessages/$(messageId)).data.hasContact == true
+        )
+        || (
+          signed()
+          && request.resource.data.authorId == request.auth.uid
+          && request.resource.data.authorIsGuest == false
+          && request.resource.data.messageId == messageId
+          && request.resource.data.contacts is list
+          && request.resource.data.contacts.size() > 0
+          && getAfter(/databases/$(database)/documents/chatMessages/$(messageId)).data.senderId == request.auth.uid
+          && getAfter(/databases/$(database)/documents/chatMessages/$(messageId)).data.hasContact == true
+        )
+      );
+
+      allow delete: if signed()
+        && (isAdmin() || resource.data.authorId == request.auth.uid);
+    }
+
+    // Messaggi fissati: anteprima pubblica limitata a 5, gestione solo admin
+    match /chatPins/{pinId} {
+      allow get: if signed();
+      allow list: if signed() || request.query.limit <= 5;
+      allow create, update, delete: if isAdmin();
+    }
+
+    match /favorites/{id} {
+      allow read: if signed()
+        && (resource.data.userId == request.auth.uid
+            || resource.data.ownerId == request.auth.uid);
+      allow create: if signed()
+        && request.resource.data.userId == request.auth.uid
+        && id == request.auth.uid + '_' + request.resource.data.listingId;
+      allow delete: if signed() && resource.data.userId == request.auth.uid;
+    }
+
+    match /contactRequests/{id} {
+      allow get: if signed()
+        && (resource == null
+            || resource.data.fromId == request.auth.uid
+            || resource.data.toId == request.auth.uid
+            || isAdmin());
+      allow list: if signed()
+        && (resource.data.fromId == request.auth.uid
+            || resource.data.toId == request.auth.uid
+            || isAdmin());
+      allow create: if attivo()
+        && request.resource.data.fromId == request.auth.uid
+        && request.resource.data.toId != request.auth.uid
+        && request.resource.data.status == 'pending'
+        && id == request.auth.uid + '_' + request.resource.data.listingId
+        // Le richieste nate in chat devono puntare all'autore del messaggio.
+        && (
+          request.resource.data.listingType != 'chat'
+          || (
+            request.resource.data.toId != ''
+            && request.resource.data.get('chatMessageId', '') != ''
+            && request.resource.data.listingId == 'chat_' + request.resource.data.chatMessageId
+            && get(/databases/$(database)/documents/chatMessages/$(request.resource.data.chatMessageId)).data.senderId == request.resource.data.toId
+          )
+        );
+      allow update: if signed()
+        && resource.data.toId == request.auth.uid
+        && request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(['status', 'decidedAt'])
+        && request.resource.data.status in ['approved', 'rejected'];
+      allow delete: if signed()
+        && (resource.data.toId == request.auth.uid || isAdmin());
+    }
+
+    match /notifications/{id} {
+      allow read: if signed() && resource.data.userId == request.auth.uid;
+      allow create: if signed() && request.resource.data.userId != request.auth.uid;
+      allow update: if signed()
+        && resource.data.userId == request.auth.uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read']);
+    }
+
+    match /reviews/{id} {
+      allow read: if signed();
+      allow create, update: if signed()
+        && request.resource.data.reviewerId == request.auth.uid
+        && request.resource.data.reviewedId != request.auth.uid
+        && id == request.auth.uid + '_' + request.resource.data.reviewedId
+        && request.resource.data.rating is int
+        && request.resource.data.rating >= 1
+        && request.resource.data.rating <= 5;
+      allow delete: if signed()
+        && (resource.data.reviewerId == request.auth.uid || isAdmin());
+    }
+
+    match /reports/{id} {
+      allow create: if signed()
+        && request.resource.data.reporterId == request.auth.uid
+        && id == request.auth.uid + '_' + request.resource.data.listingId;
+      allow read, update, delete: if isAdmin();
+    }
+  }
+}

@@ -50,7 +50,7 @@ function AppAutenticata() {
   }
 
   return (
-    <BrowserRouter>
+    <>
       <header className="topbar">
         <Link to="/" className="brand">
           Affitto Bologna
@@ -80,7 +80,36 @@ function AppAutenticata() {
       </Routes>
 
       <Navbar />
-    </BrowserRouter>
+    </>
+  );
+}
+
+// Area pubblica: gli ospiti possono leggere e scrivere in chat,
+// poi vengono invitati a registrarsi per contattare gli iscritti.
+function AppPubblica() {
+  return (
+    <Routes>
+      <Route path="/" element={<Login />} />
+      <Route
+        path="/chat"
+        element={
+          <>
+            <header className="topbar">
+              <Link to="/" className="brand">
+                Affitto Bologna
+              </Link>
+              <Link to="/" className="topbar__accesso">
+                Accedi
+              </Link>
+            </header>
+            <Chat />
+          </>
+        }
+      />
+      {/* Ogni altra rotta mostra l'accesso: dopo il login si torna
+          esattamente alla pagina richiesta. */}
+      <Route path="*" element={<Login />} />
+    </Routes>
   );
 }
 
@@ -97,15 +126,17 @@ function App() {
     return () => unsubscribe();
   }, []);
 
-  if (loading) {
-    return <p className="caricamento caricamento--pagina">Caricamento...</p>;
-  }
-
-  if (!user) {
-    return <Login />;
-  }
-
-  return <AppAutenticata key={user.uid} />;
+  return (
+    <BrowserRouter>
+      {loading ? (
+        <p className="caricamento caricamento--pagina">Caricamento...</p>
+      ) : user ? (
+        <AppAutenticata key={user.uid} />
+      ) : (
+        <AppPubblica />
+      )}
+    </BrowserRouter>
+  );
 }
 
 export default App;

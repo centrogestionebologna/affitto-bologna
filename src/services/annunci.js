@@ -151,6 +151,62 @@ await setDoc(doc(db, "contactRequests", `${utente.uid}_${annuncio.id}`), {
   });
 }
 
+// Richiesta di contatto nata da un messaggio in chat: il contatto nascosto
+// si sblocca quando l'autore del messaggio approva la richiesta.
+export async function inviaRichiestaContattoChat(messaggio, intro) {
+  const utente = auth.currentUser;
+
+  if (!utente) {
+    throw new Error("Devi accedere per inviare una richiesta di contatto.");
+  }
+
+  if (!messaggio?.senderId) {
+    throw new Error("Questo utente non può ricevere richieste di contatto.");
+  }
+
+  const [profilo, contatti] = await Promise.all([
+    getDoc(doc(db, "users", utente.uid)),
+    getDoc(doc(db, "userContacts", utente.uid)),
+  ]);
+
+  const datiProfilo = profilo.data() || {};
+  const c = contatti.data() || {};
+
+  const nome = nomePubblico(datiProfilo.firstName, datiProfilo.lastName);
+  const listingId = `chat_${messaggio.id}`;
+  const anteprima = String(messaggio.text || "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 80);
+
+  await setDoc(doc(db, "contactRequests", `${utente.uid}_${listingId}`), {
+    fromId: utente.uid,
+    fromName: nome,
+    fromFirstName: datiProfilo.firstName || "",
+    fromLastInitial: datiProfilo.lastName
+      ? datiProfilo.lastName.charAt(0).toUpperCase()
+      : "",
+    fromPhone: c.phone || "",
+    fromEmail: c.email || utente.email || "",
+    intro,
+    toId: messaggio.senderId,
+    listingId,
+    listingType: "chat",
+    listingTitle: anteprima ? `Messaggio in chat: ${anteprima}` : "Messaggio in chat",
+    chatMessageId: messaggio.id,
+    status: "pending",
+    createdAt: serverTimestamp(),
+  });
+
+  await creaNotifica({
+    userId: messaggio.senderId,
+    type: "contact",
+    message: `${nome} vuole contattarti per un messaggio in chat: approva o rifiuta la richiesta`,
+    listingId,
+    listingType: "chat",
+  });
+}
+
 // Il proprietario approva o rifiuta; il richiedente riceve sempre una notifica
 export async function decidiRichiesta(richiesta, approva) {
   await updateDoc(doc(db, "contactRequests", richiesta.id), {
@@ -158,13 +214,21 @@ export async function decidiRichiesta(richiesta, approva) {
     decidedAt: serverTimestamp(),
   });
 
+  const inChat = richiesta.listingType === "chat";
+
+  const messaggio = approva
+    ? inChat
+      ? "La tua richiesta di contatto in chat è stata approvata: ora puoi leggere il contatto nascosto."
+      : `La tua richiesta per "${richiesta.listingTitle}" è stata approvata: il proprietario ha ricevuto il tuo contatto`
+    : inChat
+      ? "La tua richiesta di contatto in chat non è stata accettata"
+      : `La tua richiesta per "${richiesta.listingTitle}" non è stata accettata`;
+
 await creaNotifica({
   userId: richiesta.fromId,
   type: "decision",
   decision: approva ? "approved" : "rejected",
-  message: approva
-    ? `La tua richiesta per "${richiesta.listingTitle}" è stata approvata: il proprietario ha ricevuto il tuo contatto`
-    : `La tua richiesta per "${richiesta.listingTitle}" non è stata accettata`,
+  message: messaggio,
   listingId: richiesta.listingId,
   listingType: richiesta.listingType,
 });

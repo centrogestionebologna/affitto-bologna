@@ -1,16 +1,18 @@
 import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
-  addDoc,
   collection,
   deleteDoc,
   doc,
+  getDoc,
   limit,
   onSnapshot,
   orderBy,
   query,
   serverTimestamp,
   setDoc,
+  where,
+  writeBatch,
 } from "firebase/firestore";
 
 import { auth, db } from "../firebase";
@@ -19,7 +21,10 @@ import {
   ROOMMATES,
   nomePubblico,
   percorsoDettaglio,
-} from "../utils/helpers";import { MenuNavigazione } from "../components/Navbar";
+} from "../utils/helpers";
+import { mascheraContatti } from "../utils/contatti";
+import { MenuNavigazione } from "../components/Navbar";
+import ContattaChatModal from "../components/ContattaChatModal";
 
 const COLORI = ["#1f7a8c", "#7b4fa3", "#2d7d46", "#b0356a", "#3a5fb0", "#a0701a"];
 
@@ -45,10 +50,48 @@ function etichettaGiorno(d) {
   });
 }
 
+const autoreOspite = (messaggio) =>
+  messaggio.guest === true || !messaggio.senderId;
+
+function ContattoLink({ contatto }) {
+  if (contatto.tipo === "telefono") {
+    return (
+      <a
+        className="msg__contatto-link"
+        href={`tel:${String(contatto.valore).replace(/[^\d+]/g, "")}`}
+      >
+        📞 {contatto.valore}
+      </a>
+    );
+  }
+
+  if (contatto.tipo === "email") {
+    return (
+      <a className="msg__contatto-link" href={`mailto:${contatto.valore}`}>
+        ✉ {contatto.valore}
+      </a>
+    );
+  }
+
+  const handle = String(contatto.valore).replace(/^@/, "");
+
+  return (
+    <a
+      className="msg__contatto-link"
+      href={`https://instagram.com/${handle}`}
+      target="_blank"
+      rel="noreferrer"
+    >
+      📷 {contatto.valore}
+    </a>
+  );
+}
+
 function Chat() {
   const navigate = useNavigate();
   const { profilo, isAdmin } = useUtente();
-  const uid = auth.currentUser.uid;
+  const utente = auth.currentUser;
+  const uid = utente?.uid || "";
 
   const [messaggi, setMessaggi] = useState([]);
   const [messaggiFissati, setMessaggiFissati] = useState([]);
@@ -59,6 +102,10 @@ const [menuMessaggio, setMenuMessaggio] = useState("");
   const [inviando, setInviando] = useState(false);
   const [errore, setErrore] = useState("");
   const [tastiera, setTastiera] = useState(false);
+  const [contattiRivelati, setContattiRivelati] = useState({});
+  const [richiesteContatto, setRichiesteContatto] = useState({});
+  const [contattoInCorso, setContattoInCorso] = useState("");
+  const [messaggioDaContattare, setMessaggioDaContattare] = useState(null);
 
   const listaRef = useRef(null);
   const messaggiRef = useRef({});
@@ -103,7 +150,7 @@ const [menuMessaggio, setMenuMessaggio] = useState("");
     const q = query(
       collection(db, "chatMessages"),
       orderBy("createdAt", "desc"),
-      limit(150)
+      limit(auth.currentUser ? 150 : 30)
     );
 
     return onSnapshot(
@@ -131,6 +178,38 @@ const [menuMessaggio, setMenuMessaggio] = useState("");
     );
   }, []);
 
+  // Stato delle richieste di contatto inviate dal lettore: serve a capire
+  // quali contatti nascosti sono già sbloccati o in attesa di approvazione.
+  useEffect(() => {
+    const utenteCorrente = auth.currentUser;
+
+    if (!utenteCorrente) return undefined;
+
+    const q = query(
+      collection(db, "contactRequests"),
+      where("fromId", "==", utenteCorrente.uid)
+    );
+
+    return onSnapshot(
+      q,
+      (snap) => {
+        const mappa = {};
+
+        snap.docs.forEach((documento) => {
+          const dati = documento.data();
+          if (dati.listingType === "chat") {
+            mappa[dati.listingId] = dati.status || "pending";
+          }
+        });
+
+        setRichiesteContatto(mappa);
+      },
+      (error) => {
+        console.error("Impossibile leggere le richieste di contatto:", error);
+      }
+    );
+  }, []);
+
   useEffect(() => {
     const el = listaRef.current;
     if (el && staInFondo.current) el.scrollTop = el.scrollHeight;
@@ -150,11 +229,14 @@ const [menuMessaggio, setMenuMessaggio] = useState("");
   const chatChiusa = impostazioni.chatEnabled === false && !isAdmin;
   const soloAdmin = impostazioni.chatWriteMode === "admin" && !isAdmin;
   const silenziato = Boolean(profilo?.chatMuted);
-  const puoScrivere = !chatChiusa && !soloAdmin && !silenziato;
+  const puoScrivere =
+    !chatChiusa && !soloAdmin && (utente ? !silenziato : true);
 
-const nomeMio = profilo
-  ? nomePubblico(profilo.firstName, profilo.lastName)
-  : "Utente";
+  const nomeMio = profilo
+    ? nomePubblico(profilo.firstName, profilo.lastName)
+    : utente
+      ? "Utente"
+      : "Ospite";
 
   const invia = async (e) => {
     e?.preventDefault();
@@ -165,22 +247,113 @@ const nomeMio = profilo
     setErrore("");
     staInFondo.current = true;
 
-    try {
-      await addDoc(collection(db, "chatMessages"), {
-        type: "user",
-        text: t,
-        senderId: uid,
-        senderName: nomeMio || "Utente",
-        senderRole: profilo?.role || "user",
+    const { testo: testoMascherato, contatti } = mascheraContatti(t);
+    const messaggioRef = doc(collection(db, "chatMessages"));
+    const batch = writeBatch(db);
+
+    batch.set(messaggioRef, {
+      type: "user",
+      text: testoMascherato,
+      senderId: utente ? uid : "",
+      senderName: utente ? nomeMio || "Utente" : "",
+      senderRole: utente ? profilo?.role || "user" : "user",
+      guest: !utente,
+      hasContact: contatti.length > 0,
+      createdAt: serverTimestamp(),
+    });
+
+    if (contatti.length > 0) {
+      batch.set(doc(db, "chatContacts", messaggioRef.id), {
+        messageId: messaggioRef.id,
+        authorId: utente ? uid : "",
+        authorIsGuest: !utente,
+        contacts: contatti,
         createdAt: serverTimestamp(),
       });
+    }
+
+    try {
+      await batch.commit();
       setTesto("");
     } catch (error) {
       console.error(error);
-      setErrore("Messaggio non inviato.");
+      setErrore(
+        error.code === "permission-denied"
+          ? "Non è possibile scrivere in chat in questo momento."
+          : "Messaggio non inviato."
+      );
     } finally {
       setInviando(false);
     }
+  };
+
+  const rivelaContatto = async (messaggio) => {
+    if (contattiRivelati[messaggio.id] || contattoInCorso === messaggio.id) {
+      return;
+    }
+
+    setContattoInCorso(messaggio.id);
+    setErrore("");
+
+    try {
+      const snap = await getDoc(doc(db, "chatContacts", messaggio.id));
+
+      if (!snap.exists()) {
+        setErrore("Il contatto non è più disponibile.");
+        return;
+      }
+
+      const contatti = Array.isArray(snap.data().contacts)
+        ? snap.data().contacts.filter(
+            (contatto) => contatto && contatto.tipo && contatto.valore
+          )
+        : [];
+
+      setContattiRivelati((precedenti) => ({
+        ...precedenti,
+        [messaggio.id]: contatti,
+      }));
+    } catch (error) {
+      console.error(error);
+      setErrore(
+        "Non hai ancora il permesso di vedere questo contatto: invia una richiesta e attendi l'approvazione."
+      );
+    } finally {
+      setContattoInCorso("");
+    }
+  };
+
+  const gestisciContatto = (messaggio) => {
+    if (!utente) {
+      navigate("/", { state: { motivo: "contatto" } });
+      return;
+    }
+
+    const stato = richiesteContatto[`chat_${messaggio.id}`];
+
+    if (
+      messaggio.senderId === uid ||
+      autoreOspite(messaggio) ||
+      stato === "approved"
+    ) {
+      rivelaContatto(messaggio);
+      return;
+    }
+
+    if (stato === "pending" || stato === "rejected") return;
+
+    setMessaggioDaContattare(messaggio);
+  };
+
+  const etichettaContatto = (messaggio) => {
+    if (contattoInCorso === messaggio.id) return "Attendi...";
+
+    const stato = richiesteContatto[`chat_${messaggio.id}`];
+
+    if (stato === "pending") return "⏳ Richiesta inviata";
+    if (stato === "rejected") return "❌ Richiesta non accettata";
+
+    return "CONTATTA";
   };
 
 const fissaMessaggio = async (messaggio) => {
@@ -195,7 +368,9 @@ const fissaMessaggio = async (messaggio) => {
       senderName:
         messaggio.type === "listing"
           ? "Annuncio"
-          : messaggio.senderName || "Utente",
+          : autoreOspite(messaggio)
+            ? "Ospite"
+            : messaggio.senderName || "Utente",
       listingId: messaggio.listingId || null,
       listingType: messaggio.listingType || null,
       pinnedBy: uid,
@@ -241,7 +416,9 @@ const raggiungiMessaggio = (messageId) => {
 
   if (!elemento) {
     setErrore(
-      "Il messaggio originale non è compreso tra gli ultimi 150 messaggi caricati."
+      `Il messaggio originale non è compreso tra gli ultimi ${
+        utente ? 150 : 30
+      } messaggi caricati.`
     );
     return;
   }
@@ -258,11 +435,24 @@ const raggiungiMessaggio = (messageId) => {
   }, 1800);
 };
 
-const elimina = async (id) => {
+const elimina = async (messaggio) => {
+  const id = messaggio.id;
+
   if (!window.confirm("Eliminare questo messaggio?")) return;
 
   try {
     await deleteDoc(doc(db, "chatMessages", id));
+
+    if (messaggio.hasContact) {
+      try {
+        await deleteDoc(doc(db, "chatContacts", id));
+      } catch (contactError) {
+        console.error(
+          "Il messaggio è stato eliminato, ma il contatto nascosto non è stato rimosso:",
+          contactError
+        );
+      }
+    }
 
     if (isAdmin && messaggioGiaFissato(id)) {
       try {
@@ -285,10 +475,13 @@ const elimina = async (id) => {
   let ultimoGiorno = "";
 
 useEffect(() => {
-  const q = query(
-    collection(db, "chatPins"),
-    orderBy("pinnedAt", "desc")
-  );
+  const q = auth.currentUser
+    ? query(collection(db, "chatPins"), orderBy("pinnedAt", "desc"))
+    : query(
+        collection(db, "chatPins"),
+        orderBy("pinnedAt", "desc"),
+        limit(5)
+      );
 
   return onSnapshot(
     q,
@@ -318,6 +511,24 @@ useEffect(() => {
 
       {impostazioni.avviso && (
         <p className="chat__avviso">📌 {impostazioni.avviso}</p>
+      )}
+
+      {!utente && (
+        <div className="chat__ospite">
+          <p className="chat__ospite-testo">
+            <strong>
+              {puoScrivere ? "Stai scrivendo" : "Stai leggendo"} come ospite.
+            </strong>{" "}
+            Il tuo nome non sarà visibile. Vedi gli ultimi 30 messaggi.
+          </p>
+          <button
+            type="button"
+            className="chat__ospite-accedi"
+            onClick={() => navigate("/")}
+          >
+            Accedi o registrati
+          </button>
+        </div>
       )}
 
 {messaggiFissati.length > 0 && (
@@ -414,7 +625,7 @@ useEffect(() => {
             ) : null;
           ultimoGiorno = giorno;
 
-          const puoEliminare = isAdmin || m.senderId === uid;
+          const puoEliminare = isAdmin || (Boolean(uid) && m.senderId === uid);
 
           if (m.type === "listing") {
             return (
@@ -472,7 +683,7 @@ useEffect(() => {
     <button
       type="button"
       className="chat__elimina"
-      onClick={() => elimina(m.id)}
+      onClick={() => elimina(m)}
       aria-label="Elimina messaggio"
       title="Elimina messaggio"
     >
@@ -484,7 +695,7 @@ useEffect(() => {
             );
           }
 
-          const mio = m.senderId === uid;
+          const mio = Boolean(uid) && m.senderId === uid;
 
           return (
 <div
@@ -499,13 +710,47 @@ useEffect(() => {
   }}
 >              {separatore}
               <div className={"msg" + (mio ? " msg--mio" : "")}>
-                {!mio && (
-                  <span className="msg__nome" style={{ color: coloreNome(m.senderId) }}>
-                    {m.senderName || "Utente"}
-                    {m.senderRole === "admin" && <span className="msg__admin">Admin</span>}
+                {!mio &&
+                  (autoreOspite(m) ? (
+                    <span className="msg__ospite">Ospite</span>
+                  ) : (
+                    <span
+                      className="msg__nome"
+                      style={{ color: coloreNome(m.senderId) }}
+                    >
+                      {m.senderName || "Utente"}
+                      {m.senderRole === "admin" && (
+                        <span className="msg__admin">Admin</span>
+                      )}
+                    </span>
+                  ))}
+                <span className="msg__testo">{m.text}</span>
+
+                {m.hasContact && (
+                  <span className="msg__contatto">
+                    {contattiRivelati[m.id] ? (
+                      contattiRivelati[m.id].map((contatto) => (
+                        <ContattoLink
+                          key={`${contatto.tipo}-${contatto.valore}`}
+                          contatto={contatto}
+                        />
+                      ))
+                    ) : (
+                      <button
+                        type="button"
+                        className="msg__contatta"
+                        onClick={() => gestisciContatto(m)}
+                        disabled={
+                          contattoInCorso === m.id ||
+                          richiesteContatto[`chat_${m.id}`] === "pending" ||
+                          richiesteContatto[`chat_${m.id}`] === "rejected"
+                        }
+                      >
+                        {etichettaContatto(m)}
+                      </button>
+                    )}
                   </span>
                 )}
-                <span className="msg__testo">{m.text}</span>
                <span className="msg__ora">
   {ora(data)}
 
@@ -540,7 +785,7 @@ useEffect(() => {
     <button
       type="button"
       className="chat__elimina chat__elimina--inline"
-      onClick={() => elimina(m.id)}
+      onClick={() => elimina(m)}
       aria-label="Elimina messaggio"
       title="Elimina messaggio"
     >
@@ -560,8 +805,8 @@ useEffect(() => {
       rows={1}
       value={testo}
       maxLength={1000}
-      placeholder="Scrivi un messaggio"
-      aria-label="Scrivi un messaggio"
+      placeholder={utente ? "Scrivi un messaggio" : "Scrivi come ospite"}
+      aria-label={utente ? "Scrivi un messaggio" : "Scrivi come ospite"}
       onChange={(e) => setTesto(e.target.value)}
       onFocus={() => {
         inputFocus.current = true;
@@ -590,7 +835,7 @@ useEffect(() => {
       ➤
     </button>
 
-    <MenuNavigazione className="menu-navigazione--chat" />
+    {utente && <MenuNavigazione className="menu-navigazione--chat" />}
   </form>
 ) : (
   <div className="chat__input chat__input--bloccato">
@@ -602,9 +847,22 @@ useEffect(() => {
         : "🔒 In questa chat possono scrivere solo gli amministratori."}
     </p>
 
-    <MenuNavigazione className="menu-navigazione--chat" />
+    {utente && <MenuNavigazione className="menu-navigazione--chat" />}
   </div>
 )}
+
+      {messaggioDaContattare && (
+        <ContattaChatModal
+          messaggio={messaggioDaContattare}
+          chiudi={() => setMessaggioDaContattare(null)}
+          inviata={() => {
+            setRichiesteContatto((precedenti) => ({
+              ...precedenti,
+              [`chat_${messaggioDaContattare.id}`]: "pending",
+            }));
+          }}
+        />
+      )}
     </section>
   );
 }

@@ -78,6 +78,7 @@ function leggiMessaggio(documento) {
     text: x.text || "",
     senderName: x.senderName || "Utente",
     senderId: x.senderId || "",
+    guest: x.guest === true || !x.senderId,
     senderRole: x.senderRole || "user",
     event: x.event || "new",
     listingType: x.listingType || "properties",
@@ -85,7 +86,13 @@ function leggiMessaggio(documento) {
   };
 }
 
-function AnteprimaChat({ onAccedi, caricamento = false, errore = "" }) {
+function AnteprimaChat({
+  onAccedi,
+  onOspite,
+  caricamento = false,
+  errore = "",
+  nota = "",
+}) {
   const [messaggi, setMessaggi] = useState(null);
   const [fissati, setFissati] = useState([]);
   const [logoOk, setLogoOk] = useState(true);
@@ -199,15 +206,19 @@ function AnteprimaChat({ onAccedi, caricamento = false, errore = "" }) {
                 <div className="chat__riga" key={m.id}>
                   {separatore}
                   <div className="msg">
-                    <span
-                      className="msg__nome"
-                      style={{ color: coloreNome(m.senderId) }}
-                    >
-                      {m.senderName}
-                      {m.senderRole === "admin" && (
-                        <span className="msg__admin">Admin</span>
-                      )}
-                    </span>
+                    {m.guest ? (
+                      <span className="msg__ospite">Ospite</span>
+                    ) : (
+                      <span
+                        className="msg__nome"
+                        style={{ color: coloreNome(m.senderId) }}
+                      >
+                        {m.senderName}
+                        {m.senderRole === "admin" && (
+                          <span className="msg__admin">Admin</span>
+                        )}
+                      </span>
+                    )}
                     <span className="msg__testo">{m.text}</span>
                     <span className="msg__ora">{ora(m.data)}</span>
                   </div>
@@ -246,6 +257,12 @@ function AnteprimaChat({ onAccedi, caricamento = false, errore = "" }) {
             pubblicare i tuoi annunci.
           </p>
 
+          {nota && (
+            <p className="gruppo-sheet__nota gruppo-sheet__nota--evidenza" role="status">
+              {nota}
+            </p>
+          )}
+
           {errore && (
             <p className="gruppo-sheet__errore" role="alert">
               {errore}
@@ -258,8 +275,24 @@ function AnteprimaChat({ onAccedi, caricamento = false, errore = "" }) {
             onClick={onAccedi}
             disabled={caricamento}
           >
-            {caricamento ? "Accesso in corso..." : "Accedi con Google"}
+            {caricamento ? "Accesso in corso..." : "Accedi o registrati con Google"}
           </button>
+
+          {onOspite && (
+            <button
+              type="button"
+              className="gruppo-sheet__bottone gruppo-sheet__bottone--ospite"
+              onClick={onOspite}
+              disabled={caricamento}
+            >
+              Entra in chat come ospite
+            </button>
+          )}
+
+          <p className="gruppo-sheet__nota">
+            Come ospite puoi leggere e scrivere, ma il tuo nome non sarà
+            visibile.
+          </p>
         </section>
       </div>
     </div>

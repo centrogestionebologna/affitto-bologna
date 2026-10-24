@@ -44,7 +44,11 @@ export const PROPERTIES = "properties";
 export const ROOMMATES = "roommateAds";
 
 export const percorsoDettaglio = (tipo, id) =>
-  tipo === ROOMMATES ? `/coinquilino/${id}` : `/annuncio/${id}`;
+  tipo === ROOMMATES
+    ? `/coinquilino/${id}`
+    : tipo === "chat"
+      ? "/chat"
+      : `/annuncio/${id}`;
 
 export const generaPublicId = () =>
   Math.floor(1000 + Math.random() * 9000);

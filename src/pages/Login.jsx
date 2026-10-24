@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useLocation, useNavigate } from "react-router-dom";
 import { GoogleAuthProvider, signInWithPopup } from "firebase/auth";
 import { doc, getDoc, setDoc, serverTimestamp } from "firebase/firestore";
 
@@ -6,6 +7,8 @@ import { auth, db } from "../firebase";
 import AnteprimaChat from "../components/AnteprimaChat";
 
 function Login() {
+  const navigate = useNavigate();
+  const location = useLocation();
   const [caricamento, setCaricamento] = useState(false);
   const [errore, setErrore] = useState("");
 
@@ -42,6 +45,12 @@ function Login() {
           { merge: true }
         );
       }
+
+      // Se l'accesso è partito da un CONTATTA in chat, torna alla chat:
+      // l'utente potrà inviare la richiesta di contatto da lì.
+      if (location.state?.motivo === "contatto") {
+        navigate("/chat", { replace: true });
+      }
     } catch (error) {
       console.error(error);
       if (error.code !== "auth/popup-closed-by-user") {
@@ -54,8 +63,14 @@ function Login() {
   return (
     <AnteprimaChat
       onAccedi={loginGoogle}
+      onOspite={() => navigate("/chat")}
       caricamento={caricamento}
       errore={errore}
+      nota={
+        location.state?.motivo === "contatto"
+          ? "Per contattare questo utente devi accedere o registrarti."
+          : ""
+      }
     />
   );
 }

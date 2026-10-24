@@ -524,6 +524,15 @@ function ChatAdmin({ utenti }) {
   const elimina = async (m) => {
     try {
       await deleteDoc(doc(db, "chatMessages", m.id));
+
+      if (m.hasContact) {
+        try {
+          await deleteDoc(doc(db, "chatContacts", m.id));
+        } catch (contactError) {
+          console.error("Contatto nascosto non rimosso:", contactError);
+        }
+      }
+
       setDati((l) => l.filter((x) => x.id !== m.id));
     } catch (error) {
       console.error(error);
@@ -539,7 +548,11 @@ function ChatAdmin({ utenti }) {
         <div className="scheda admin-riga" key={m.id}>
           <div>
             <small className="tenue">
-              {m.type === "listing" ? "🏠 Messaggio di servizio" : nomeUtente(utenti[m.senderId])}
+              {m.type === "listing"
+                ? "🏠 Messaggio di servizio"
+                : m.guest || !m.senderId
+                  ? "Ospite"
+                  : nomeUtente(utenti[m.senderId])}
               {m.createdAt?.toDate ? ` · ${m.createdAt.toDate().toLocaleString("it-IT")}` : ""}
             </small>
             <br />
