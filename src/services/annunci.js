@@ -15,6 +15,7 @@ import {
 } from "firebase/firestore";
 
 import { auth, db } from "../firebase";
+import { inviaNotificaPush } from "./push";
 import {
   abbreviaNomeCompleto,
   nomePubblico,
@@ -53,6 +54,17 @@ await addDoc(collection(db, "notifications"), {
   read: false,
   createdAt: serverTimestamp(),
 });
+
+    // La notifica push parte in sottofondo: se fallisce, la notifica
+    // nell'app resta comunque creata.
+    inviaNotificaPush({
+      userId,
+      type,
+      message,
+      listingId,
+      listingType,
+      decision,
+    });
   } catch (error) {
     console.error("Notifica non creata", error);
   }

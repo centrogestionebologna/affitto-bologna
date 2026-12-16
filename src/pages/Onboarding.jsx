@@ -1,9 +1,9 @@
 import { useState } from "react";
-import { signOut } from "firebase/auth";
 
 import { auth } from "../firebase";
 import FormProfilo from "../components/FormProfilo";
 import { completaOnboarding, salvaProfilo } from "../services/annunci";
+import { esci } from "../services/push";
 
 function Onboarding({ profilo, contatti }) {
   const utente = auth.currentUser;
@@ -120,7 +120,7 @@ const iniziale = {
         <button
           type="button"
           className="btn btn--sec btn--piccolo onboarding__esci"
-          onClick={() => signOut(auth)}
+          onClick={() => esci()}
         >
           Esci
         </button>

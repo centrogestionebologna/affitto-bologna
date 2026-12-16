@@ -224,6 +224,36 @@ service cloud.firestore {
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read']);
     }
 
+    // Coda delle notifiche push: la scrive chi crea una notifica,
+    // la legge e la svuota solo il Worker con il service account.
+    match /pushJobs/{id} {
+      allow create: if attivo()
+        && request.resource.data.keys().hasOnly(['userId', 'title', 'body', 'url', 'tag', 'createdAt'])
+        && request.resource.data.userId is string
+        && request.resource.data.userId != request.auth.uid
+        && exists(/databases/$(database)/documents/users/$(request.resource.data.userId))
+        && request.resource.data.title is string
+        && request.resource.data.title.size() > 0
+        && request.resource.data.title.size() <= 120
+        && request.resource.data.body is string
+        && request.resource.data.body.size() <= 300
+        && request.resource.data.url is string
+        && request.resource.data.url.matches('/.*')
+        && request.resource.data.url.size() <= 200
+        && (!('tag' in request.resource.data)
+            || (request.resource.data.tag is string && request.resource.data.tag.size() <= 40))
+        && request.resource.data.createdAt == request.time;
+    }
+
+    // Dispositivi iscritti alle notifiche push: ognuno vede solo i propri.
+    match /pushSubscriptions/{uid} {
+      allow read, delete: if signed() && request.auth.uid == uid;
+      allow create, update: if signed()
+        && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['devices', 'updatedAt'])
+        && request.resource.data.devices is map;
+    }
+
     match /reviews/{id} {
       allow read: if signed();
       allow create, update: if signed()

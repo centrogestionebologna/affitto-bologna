@@ -1,12 +1,13 @@
 import { useState } from "react";
-import { signOut } from "firebase/auth";
 
 import { auth } from "../firebase";
 import PageContainer from "../components/PageContainer";
 import FormProfilo from "../components/FormProfilo";
+import NotifichePush from "../components/NotifichePush";
 import Recensioni from "../components/Recensioni";
 import useUtente from "../hooks/useUtente";
 import { salvaProfilo } from "../services/annunci";
+import { esci } from "../services/push";
 
 function Profilo() {
   const { profilo, contatti, caricamento } = useUtente();
@@ -51,6 +52,8 @@ function Profilo() {
         </p>
       </div>
 
+      <NotifichePush />
+
       <div className="scheda">
         <FormProfilo
           iniziale={{ ...profilo, phone: contatti?.phone || "" }}
@@ -63,7 +66,7 @@ function Profilo() {
   <button
     type="button"
     className="btn btn--sec"
-    onClick={() => signOut(auth)}
+    onClick={() => esci()}
   >
     Logout
   </button>

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { onAuthStateChanged, signOut } from "firebase/auth";
+import { onAuthStateChanged } from "firebase/auth";
 import { BrowserRouter, Link, Navigate, Route, Routes } from "react-router-dom";
 
 import { auth } from "./firebase";
@@ -20,6 +20,7 @@ import AdminDashboard from "./pages/AdminDashboard";
 
 import Navbar from "./components/Navbar";
 import useUtente from "./hooks/useUtente";
+import { esci, sincronizzaNotifichePush } from "./services/push";
 import { PROPERTIES, ROOMMATES } from "./utils/helpers";
 
 function AppAutenticata() {
@@ -37,7 +38,7 @@ function AppAutenticata() {
           <p>
             Il tuo account è stato sospeso dagli amministratori della community.
           </p>
-          <button type="button" className="btn btn--sec btn--blocco" onClick={() => signOut(auth)}>
+          <button type="button" className="btn btn--sec btn--blocco" onClick={() => esci()}>
             Esci
           </button>
         </div>
@@ -121,6 +122,11 @@ function App() {
     const unsubscribe = onAuthStateChanged(auth, (currentUser) => {
       setUser(currentUser);
       setLoading(false);
+
+      if (currentUser) {
+        // Ricollega l'eventuale sottoscrizione push già presente nel browser.
+        sincronizzaNotifichePush(currentUser.uid);
+      }
     });
 
     return () => unsubscribe();

@@ -1,8 +1,7 @@
 import { Link } from "react-router-dom";
-import { signOut } from "firebase/auth";
 
-import { auth } from "../firebase";
 import PageContainer from "../components/PageContainer";
+import { esci } from "../services/push";
 
 function Home() {
   return (
@@ -27,7 +26,7 @@ function Home() {
         </div>
       </section>
 
-      <button type="button" className="btn btn--sec btn--piccolo" onClick={() => signOut(auth)}>
+      <button type="button" className="btn btn--sec btn--piccolo" onClick={() => esci()}>
         Logout
       </button>
     </PageContainer>
