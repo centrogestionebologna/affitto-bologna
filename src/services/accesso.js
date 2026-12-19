@@ -1,0 +1,32 @@
+import { doc, getDoc, serverTimestamp, setDoc } from "firebase/firestore";
+
+import { db } from "../firebase";
+
+// Crea il profilo la prima volta che un account accede.
+export async function preparaProfilo(user) {
+  const userRef = doc(db, "users", user.uid);
+  const userSnap = await getDoc(userRef);
+
+  if (!userSnap.exists()) {
+    await setDoc(userRef, {
+      firstName: user.displayName?.split(" ")[0] || "",
+      lastName: user.displayName?.split(" ").slice(1).join(" ") || "",
+      role: "user",
+      accountType: "homeSeeker",
+      verified: false,
+      reportsCount: 0,
+      likes: 0,
+      dislikes: 0,
+      banned: false,
+      chatMuted: false,
+      onboardingCompleted: false,
+      memberSince: serverTimestamp(),
+    });
+
+    await setDoc(
+      doc(db, "userContacts", user.uid),
+      { phone: "", email: user.email || "" },
+      { merge: true }
+    );
+  }
+}

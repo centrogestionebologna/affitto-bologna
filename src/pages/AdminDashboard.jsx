@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import {
   collection,
@@ -12,11 +12,13 @@ import {
   serverTimestamp,
   setDoc,
   updateDoc,
+  where,
 } from "firebase/firestore";
 
 import { auth, db } from "../firebase";
 import PageContainer from "../components/PageContainer";
 import useUtente from "../hooks/useUtente";
+import { dataOggi } from "../services/statistiche";
 import {
   PROPERTIES,
   ROOMMATES,
@@ -47,24 +49,29 @@ function useRaccolta(nome, massimo = 300) {
   const [caricamento, setCaricamento] = useState(true);
   const [errore, setErrore] = useState("");
 
-  const ricarica = useCallback(async () => {
-    try {
-      const snap = await getDocs(query(collection(db, nome), limit(massimo)));
-      setDati(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
-      setErrore("");
-    } catch (error) {
-      console.error(error);
-      setErrore("Impossibile caricare i dati.");
-    } finally {
-      setCaricamento(false);
-    }
+  useEffect(() => {
+    let attivo = true;
+
+    getDocs(query(collection(db, nome), limit(massimo)))
+      .then((snap) => {
+        if (!attivo) return;
+        setDati(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
+        setErrore("");
+      })
+      .catch((error) => {
+        console.error(error);
+        if (attivo) setErrore("Impossibile caricare i dati.");
+      })
+      .finally(() => {
+        if (attivo) setCaricamento(false);
+      });
+
+    return () => {
+      attivo = false;
+    };
   }, [nome, massimo]);
 
-  useEffect(() => {
-    ricarica();
-  }, [ricarica]);
-
-  return { dati, setDati, caricamento, errore, ricarica };
+  return { dati, setDati, caricamento, errore };
 }
 
 function Stato({ caricamento, errore, children }) {
@@ -77,22 +84,60 @@ const nomeUtente = (u) =>
   u ? `${u.firstName || ""} ${u.lastName || ""}`.trim() || "Senza nome" : "Utente sconosciuto";
 
 /* ---------- Panoramica ---------- */
+const numero = (valore) => Number(valore || 0).toLocaleString("it-IT");
+
 function Panoramica() {
   const [conteggi, setConteggi] = useState(null);
+  const [accessi, setAccessi] = useState(null);
   const [errore, setErrore] = useState("");
 
   useEffect(() => {
     let attivo = true;
 
-    Promise.all(
-      CONTATORI.map(([nome]) =>
+    Promise.all([
+      ...CONTATORI.map(([nome]) =>
         getCountFromServer(collection(db, nome)).then((s) => s.data().count)
-      )
-    )
-      .then((v) => attivo && setConteggi(v))
+      ),
+      getCountFromServer(
+        query(collection(db, "chatMessages"), where("guest", "==", true))
+      ).then((s) => s.data().count),
+    ])
+      .then((v) => {
+        if (attivo) setConteggi(v);
+      })
       .catch((error) => {
         console.error(error);
         if (attivo) setErrore("Impossibile calcolare le statistiche.");
+      });
+
+    const oggi = dataOggi();
+
+    getDocs(query(collection(db, "statsGiornaliere"), limit(400)))
+      .then((snap) => {
+        if (!attivo) return;
+
+        let loginOggi = 0;
+        let loginTotale = 0;
+        let ospitiOggi = 0;
+        let ospitiTotale = 0;
+
+        snap.docs.forEach((documento) => {
+          const dati = documento.data();
+          const login = Number(dati.loginVisits) || 0;
+          const ospiti = Number(dati.guestChatVisits) || 0;
+          loginTotale += login;
+          ospitiTotale += ospiti;
+          if (documento.id === oggi) {
+            loginOggi = login;
+            ospitiOggi = ospiti;
+          }
+        });
+
+        setAccessi({ loginOggi, loginTotale, ospitiOggi, ospitiTotale });
+      })
+      .catch((error) => {
+        console.error(error);
+        if (attivo) setAccessi({ errore: true });
       });
 
     return () => {
@@ -102,6 +147,7 @@ function Panoramica() {
 
   return (
     <Stato caricamento={!conteggi && !errore} errore={errore}>
+      <h2 className="sezione__titolo">Statistiche generali</h2>
       <div className="admin-statistiche">
         {CONTATORI.map(([nome, etichetta], i) => (
           <div className="scheda stat" key={nome}>
@@ -109,7 +155,39 @@ function Panoramica() {
             <span>{etichetta}</span>
           </div>
         ))}
+        <div className="scheda stat">
+          <strong>{conteggi?.[CONTATORI.length]}</strong>
+          <span>💬 Messaggi di ospiti in chat</span>
+        </div>
       </div>
+
+      <h2 className="sezione__titolo admin-statistiche__titolo">
+        Accessi al sito
+      </h2>
+
+      {accessi?.errore ? (
+        <p className="alert alert--errore">
+          Statistiche di accesso non disponibili.
+        </p>
+      ) : (
+        <div className="admin-statistiche">
+          <div className="scheda stat">
+            <strong>{accessi ? numero(accessi.loginOggi) : "…"}</strong>
+            <span>👀 Visite pagina di accesso (oggi)</span>
+            <small>Totale: {accessi ? numero(accessi.loginTotale) : "…"}</small>
+          </div>
+          <div className="scheda stat">
+            <strong>{accessi ? numero(accessi.ospitiOggi) : "…"}</strong>
+            <span>👤 Ospiti in chat (oggi)</span>
+            <small>Totale: {accessi ? numero(accessi.ospitiTotale) : "…"}</small>
+          </div>
+        </div>
+      )}
+
+      <p className="tenue">
+        Ogni visitatore conta una volta per sessione del browser. I dati sono
+        salvati per giorno in Firestore.
+      </p>
     </Stato>
   );
 }

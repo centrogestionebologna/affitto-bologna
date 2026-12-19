@@ -17,17 +17,21 @@ import Preferiti from "./pages/Preferiti";
 import Notifiche from "./pages/Notifiche";
 import Chat from "./pages/Chat";
 import AdminDashboard from "./pages/AdminDashboard";
+import AccessoTest from "./pages/AccessoTest";
 
+import Caricamento from "./components/Caricamento";
 import Navbar from "./components/Navbar";
 import useUtente from "./hooks/useUtente";
 import { esci, sincronizzaNotifichePush } from "./services/push";
 import { PROPERTIES, ROOMMATES } from "./utils/helpers";
 
+const TEST_LOGIN = import.meta.env.VITE_TEST_LOGIN === "true";
+
 function AppAutenticata() {
   const { profilo, contatti, caricamento } = useUtente();
 
   if (caricamento) {
-    return <p className="caricamento caricamento--pagina">Caricamento...</p>;
+    return <Caricamento />;
   }
 
   if (profilo?.banned) {
@@ -107,6 +111,9 @@ function AppPubblica() {
           </>
         }
       />
+      {/* Pagina di accesso ai profili di prova: esiste solo con
+          VITE_TEST_LOGIN=true al momento del build. */}
+      {TEST_LOGIN && <Route path="/accesso-test" element={<AccessoTest />} />}
       {/* Ogni altra rotta mostra l'accesso: dopo il login si torna
           esattamente alla pagina richiesta. */}
       <Route path="*" element={<Login />} />
@@ -135,7 +142,7 @@ function App() {
   return (
     <BrowserRouter>
       {loading ? (
-        <p className="caricamento caricamento--pagina">Caricamento...</p>
+        <Caricamento />
       ) : user ? (
         <AppAutenticata key={user.uid} />
       ) : (

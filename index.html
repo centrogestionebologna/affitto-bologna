@@ -1,13 +1,71 @@
 <!doctype html>
-<html lang="en">
+<html lang="it">
   <head>
     <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <title>Affitto Bologna</title>
+    <meta
+      name="description"
+      content="Community di studenti e lavoratori per cercare casa e coinquilini a Bologna."
+    />
+    <meta name="theme-color" content="#0e5c4c" />
+    <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png" />
+    <link rel="icon" type="image/png" sizes="64x64" href="/favicon.png" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>affitto-bologna</title>
+    <link rel="apple-touch-icon" sizes="180x180" href="/icons/apple-touch-icon.png" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <meta name="application-name" content="Affitto Bologna" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="Affitto Bologna" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content="Affitto Bologna" />
+    <meta
+      property="og:description"
+      content="Community di studenti e lavoratori per cercare casa e coinquilini a Bologna."
+    />
+    <meta
+      property="og:image"
+      content="https://affitto-bologna.centrogestionebologna.workers.dev/og-image.png"
+    />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <style>
+      html, body { margin: 0; height: 100%; background: #0e5c4c; }
+      #avvio {
+        position: fixed;
+        inset: 0;
+        z-index: 9999;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 16px;
+        background: #0e5c4c;
+        color: #ffffff;
+        font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+        font-size: 15px;
+      }
+      #avvio img {
+        width: 128px;
+        height: 128px;
+        padding: 10px;
+        border-radius: 28px;
+        background: #ffffff;
+        object-fit: contain;
+        box-shadow: 0 12px 30px rgba(0, 0, 0, 0.22);
+      }
+    </style>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <div id="avvio" role="status" aria-live="polite">
+        <img src="/icons/icon-192.png" alt="Affitto Bologna" width="128" height="128" />
+        <span>Caricamento…</span>
+      </div>
+    </div>
     <script type="module" src="/src/main.jsx"></script>
   </body>
 </html>

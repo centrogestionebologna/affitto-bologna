@@ -52,32 +52,62 @@ function MieiAnnunci() {
   const carica = useCallback(async () => {
     const uid = auth.currentUser.uid;
 
-    try {
-      const [a, b, c, d] = await Promise.all([
-        getDocs(query(collection(db, PROPERTIES), where("ownerId", "==", uid))),
-        getDocs(query(collection(db, ROOMMATES), where("ownerId", "==", uid))),
-        getDocs(query(collection(db, "contactRequests"), where("toId", "==", uid))),
-        getDocs(query(collection(db, "contactRequests"), where("fromId", "==", uid))),
-      ]);
+    const [a, b, c, d] = await Promise.all([
+      getDocs(query(collection(db, PROPERTIES), where("ownerId", "==", uid))),
+      getDocs(query(collection(db, ROOMMATES), where("ownerId", "==", uid))),
+      getDocs(query(collection(db, "contactRequests"), where("toId", "==", uid))),
+      getDocs(query(collection(db, "contactRequests"), where("fromId", "==", uid))),
+    ]);
 
-      const mappa = (snap) => snap.docs.map((x) => ({ id: x.id, ...x.data() }));
+    const mappa = (snap) => snap.docs.map((x) => ({ id: x.id, ...x.data() }));
 
-      setImmobili(ordina(mappa(a)));
-      setCoinquilini(ordina(mappa(b)));
-      setRicevute(ordina(mappa(c)));
-      setInviate(ordina(mappa(d)));
-      setErrore("");
-    } catch (error) {
-      console.error(error);
-      setErrore("Impossibile caricare i tuoi annunci. Riprova tra poco.");
-    } finally {
-      setCaricamento(false);
-    }
+    return {
+      immobili: ordina(mappa(a)),
+      coinquilini: ordina(mappa(b)),
+      ricevute: ordina(mappa(c)),
+      inviate: ordina(mappa(d)),
+    };
   }, []);
 
+  const applica = useCallback((risultato) => {
+    setImmobili(risultato.immobili);
+    setCoinquilini(risultato.coinquilini);
+    setRicevute(risultato.ricevute);
+    setInviate(risultato.inviate);
+    setErrore("");
+  }, []);
+
+  const ricarica = useCallback(() => {
+    carica()
+      .then(applica)
+      .catch((error) => {
+        console.error(error);
+        setErrore("Impossibile caricare i tuoi annunci. Riprova tra poco.");
+        setCaricamento(false);
+      });
+  }, [carica, applica]);
+
   useEffect(() => {
-    carica();
-  }, [carica]);
+    let attivo = true;
+
+    carica()
+      .then((risultato) => {
+        if (attivo) applica(risultato);
+      })
+      .catch((error) => {
+        console.error(error);
+        if (attivo) {
+          setErrore("Impossibile caricare i tuoi annunci. Riprova tra poco.");
+        }
+      })
+      .finally(() => {
+        if (attivo) setCaricamento(false);
+      });
+
+    return () => {
+      attivo = false;
+    };
+  }, [carica, applica]);
 
   useEffect(() => {
     if (!feedback) return;
@@ -93,7 +123,7 @@ function MieiAnnunci() {
   const salvato = (messaggio) => {
     chiudiForm();
     setFeedback(messaggio);
-    carica();
+    ricarica();
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
 
@@ -103,7 +133,7 @@ function MieiAnnunci() {
     try {
       await deleteDoc(doc(db, tipo, id));
       setFeedback("Annuncio eliminato.");
-      carica();
+      ricarica();
     } catch (error) {
       console.error(error);
       setErrore("Eliminazione non riuscita.");
@@ -116,7 +146,7 @@ function MieiAnnunci() {
       if (nuovoStato === "active") {
         await pubblicaInChat(annuncio, tipo, "reactivated");
       }
-      carica();
+      ricarica();
     } catch (error) {
       console.error(error);
       setErrore("Cambio di stato non riuscito.");

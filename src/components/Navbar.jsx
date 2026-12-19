@@ -29,10 +29,7 @@ function useNotificheNonLette() {
   useEffect(() => {
     const utente = auth.currentUser;
 
-    if (!utente) {
-      setNonLette(0);
-      return undefined;
-    }
+    if (!utente) return undefined;
 
     const q = query(
       collection(db, "notifications"),

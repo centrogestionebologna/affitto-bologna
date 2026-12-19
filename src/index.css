@@ -2555,3 +2555,86 @@ button.menu-navigazione__voce {
   font-size: 0.85rem;
   text-align: center;
 }
+
+/* Pagina interna di accesso ai profili di test */
+.accesso-test {
+  display: grid;
+  place-items: center;
+  min-height: 100dvh;
+  padding: 16px;
+  background: var(--primario);
+}
+
+.accesso-test__box {
+  width: 100%;
+  max-width: 400px;
+  padding: 26px 22px;
+  border-radius: var(--raggio);
+  background: var(--carta);
+  box-shadow: var(--ombra);
+  text-align: center;
+}
+
+.accesso-test__logo {
+  display: block;
+  width: 96px;
+  height: 96px;
+  margin: 0 auto 12px;
+  border-radius: 22px;
+}
+
+.accesso-test__form {
+  margin-top: 14px;
+  text-align: left;
+}
+
+.accesso-test__ritorno {
+  margin: 14px 0 0;
+  font-size: 0.88rem;
+}
+
+/* =========================================================
+   SCHERMATA DI CARICAMENTO CON LOGO
+   ========================================================= */
+.caricamento-schermo {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  min-height: 100dvh;
+  padding: 24px;
+  background: var(--primario);
+  color: #ffffff;
+  font-size: 0.95rem;
+  text-align: center;
+}
+
+.caricamento-schermo__logo {
+  width: 128px;
+  height: 128px;
+  padding: 10px;
+  border-radius: 28px;
+  background: #ffffff;
+  object-fit: contain;
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.22);
+}
+
+.caricamento-schermo .spinner {
+  width: 24px;
+  height: 24px;
+  border-color: rgba(255, 255, 255, 0.35);
+  border-top-color: #ffffff;
+}
+
+/* =========================================================
+   STATISTICHE DI ACCESSO NELLA DASHBOARD ADMIN
+   ========================================================= */
+.admin-statistiche__titolo {
+  margin-top: 22px;
+}
+
+.stat small {
+  color: var(--tenue);
+  font-size: 0.78rem;
+}

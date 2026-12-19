@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { doc, serverTimestamp, setDoc } from "firebase/firestore";
 
 import { auth, db } from "../firebase";
@@ -49,23 +49,11 @@ export function ValutazioneSintetica({ userId }) {
   );
 }
 
-function Recensioni({ userId, puoiRecensire }) {
-  const { recensioni, media, caricamento, errore, ricarica } =
-    useRecensioni(userId);
-
-  const mia = recensioni.find((r) => r.reviewerId === auth.currentUser.uid);
-
-  const [voto, setVoto] = useState(5);
-  const [testo, setTesto] = useState("");
+function FormRecensione({ userId, mia, ricarica }) {
+  const [voto, setVoto] = useState(mia?.rating ?? 5);
+  const [testo, setTesto] = useState(mia?.comment || "");
   const [invio, setInvio] = useState(false);
   const [messaggio, setMessaggio] = useState("");
-
-  useEffect(() => {
-    if (mia) {
-      setVoto(mia.rating);
-      setTesto(mia.comment || "");
-    }
-  }, [mia?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const invia = async (e) => {
     e.preventDefault();
@@ -93,6 +81,32 @@ function Recensioni({ userId, puoiRecensire }) {
   };
 
   return (
+    <form className="scheda" onSubmit={invia}>
+      <h3>{mia ? "Modifica la tua recensione" : "Lascia una recensione"}</h3>
+      <SelettoStelle valore={voto} onChange={setVoto} />
+      <div className="campo">
+        <textarea
+          placeholder="Com'è stata la tua esperienza? (facoltativo)"
+          value={testo}
+          maxLength={500}
+          onChange={(e) => setTesto(e.target.value)}
+        />
+      </div>
+      {messaggio && <p className="alert alert--ok">{messaggio}</p>}
+      <button type="submit" className="btn btn--primario" disabled={invio}>
+        {invio ? "Invio..." : mia ? "Aggiorna recensione" : "Pubblica recensione"}
+      </button>
+    </form>
+  );
+}
+
+function Recensioni({ userId, puoiRecensire }) {
+  const { recensioni, media, caricamento, errore, ricarica } =
+    useRecensioni(userId);
+
+  const mia = recensioni.find((r) => r.reviewerId === auth.currentUser.uid);
+
+  return (
     <section className="sezione">
       <h2 className="sezione__titolo">⭐ Recensioni</h2>
 
@@ -117,8 +131,8 @@ function Recensioni({ userId, puoiRecensire }) {
           {recensioni.map((r) => (
             <article className="recensione" key={r.id}>
               <div>
-  <strong>{abbreviaNomeCompleto(r.reviewerName)}</strong>{" "}
-                  <Stelle valore={r.rating} />
+                <strong>{abbreviaNomeCompleto(r.reviewerName)}</strong>{" "}
+                <Stelle valore={r.rating} />
               </div>
               {r.comment && <p>{r.comment}</p>}
               {r.createdAt?.toDate && (
@@ -131,23 +145,8 @@ function Recensioni({ userId, puoiRecensire }) {
         </>
       )}
 
-      {puoiRecensire && (
-        <form className="scheda" onSubmit={invia}>
-          <h3>{mia ? "Modifica la tua recensione" : "Lascia una recensione"}</h3>
-          <SelettoStelle valore={voto} onChange={setVoto} />
-          <div className="campo">
-            <textarea
-              placeholder="Com'è stata la tua esperienza? (facoltativo)"
-              value={testo}
-              maxLength={500}
-              onChange={(e) => setTesto(e.target.value)}
-            />
-          </div>
-          {messaggio && <p className="alert alert--ok">{messaggio}</p>}
-          <button type="submit" className="btn btn--primario" disabled={invio}>
-            {invio ? "Invio..." : mia ? "Aggiorna recensione" : "Pubblica recensione"}
-          </button>
-        </form>
+      {puoiRecensire && !caricamento && (
+        <FormRecensione key={userId} userId={userId} mia={mia} ricarica={ricarica} />
       )}
     </section>
   );

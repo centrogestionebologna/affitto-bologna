@@ -149,7 +149,6 @@ function AnteprimaChat({
   }, [messaggi]);
 
   const lista = messaggi && messaggi.length > 0 ? messaggi : DEMO;
-  let ultimoGiorno = "";
 
   return (
     <div className="anteprima">
@@ -174,15 +173,15 @@ function AnteprimaChat({
           )}
 
           <div className="chat__lista" ref={listaRef}>
-            {lista.map((m) => {
-              const giorno = m.data.toDateString();
+            {lista.map((m, indice) => {
+              const precedente = lista[indice - 1];
               const separatore =
-                giorno !== ultimoGiorno ? (
+                !precedente ||
+                precedente.data.toDateString() !== m.data.toDateString() ? (
                   <div className="chat__giorno" key={`g-${m.id}`}>
                     {etichettaGiorno(m.data)}
                   </div>
                 ) : null;
-              ultimoGiorno = giorno;
 
               if (m.type === "listing") {
                 return (

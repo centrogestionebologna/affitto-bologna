@@ -27,6 +27,22 @@ service cloud.firestore {
       return hasProfile() && me().get('banned', false) == false;
     }
 
+    // Contatori delle visite: una scrittura vale solo se aumenta di 1
+    // esattamente un contatore (loginVisits oppure guestChatVisits).
+    function statsGiornaliereValide(nuovo, vecchio) {
+      let login = nuovo.get('loginVisits', 0);
+      let ospiti = nuovo.get('guestChatVisits', 0);
+      let loginPrima = vecchio.get('loginVisits', 0);
+      let ospitiPrima = vecchio.get('guestChatVisits', 0);
+      return nuovo.keys().hasOnly(['loginVisits', 'guestChatVisits', 'updatedAt'])
+        && nuovo.get('updatedAt', null) == request.time
+        && login is int
+        && ospiti is int
+        && login >= loginPrima
+        && ospiti >= ospitiPrima
+        && (login - loginPrima) + (ospiti - ospitiPrima) == 1;
+    }
+
     function chatAperta() {
       let p = /databases/$(database)/documents/settings/community;
       return isAdmin()
@@ -243,6 +259,20 @@ service cloud.firestore {
         && (!('tag' in request.resource.data)
             || (request.resource.data.tag is string && request.resource.data.tag.size() <= 40))
         && request.resource.data.createdAt == request.time;
+    }
+
+    // Statistiche giornaliere (visite pagina di accesso, ospiti in chat).
+    // Scrivibili da chiunque, ma solo con +1 su un contatore alla volta;
+    // leggibili solo dagli amministratori.
+    match /statsGiornaliere/{giorno} {
+      allow read: if isAdmin();
+      allow create: if giorno.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && statsGiornaliereValide(
+            request.resource.data,
+            {'loginVisits': 0, 'guestChatVisits': 0}
+          );
+      allow update: if statsGiornaliereValide(request.resource.data, resource.data);
+      allow delete: if isAdmin();
     }
 
     // Dispositivi iscritti alle notifiche push: ognuno vede solo i propri.

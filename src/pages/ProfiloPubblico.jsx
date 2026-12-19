@@ -11,12 +11,12 @@ function ProfiloPubblico() {
   const navigate = useNavigate();
 
   const [utente, setUtente] = useState(null);
-  const [caricamento, setCaricamento] = useState(true);
+  const [caricatiPer, setCaricatiPer] = useState(null);
   const [errore, setErrore] = useState("");
+  const caricamento = caricatiPer !== id;
 
   useEffect(() => {
     let attivo = true;
-    setCaricamento(true);
 
     getDoc(doc(db, "users", id))
       .then((snap) => {
@@ -29,7 +29,7 @@ function ProfiloPubblico() {
         if (attivo) setErrore("Impossibile caricare il profilo.");
       })
       .finally(() => {
-        if (attivo) setCaricamento(false);
+        if (attivo) setCaricatiPer(id);
       });
 
     return () => {

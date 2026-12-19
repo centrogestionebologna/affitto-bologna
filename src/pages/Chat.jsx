@@ -17,6 +17,7 @@ import {
 
 import { auth, db } from "../firebase";
 import useUtente from "../hooks/useUtente";
+import { registraAccesso } from "../services/statistiche";
 import {
   ROOMMATES,
   nomePubblico,
@@ -96,7 +97,6 @@ function Chat() {
   const [messaggi, setMessaggi] = useState([]);
   const [messaggiFissati, setMessaggiFissati] = useState([]);
 const [indiceFissato, setIndiceFissato] = useState(0);
-const [menuMessaggio, setMenuMessaggio] = useState("");
   const [impostazioni, setImpostazioni] = useState({});
   const [testo, setTesto] = useState("");
   const [inviando, setInviando] = useState(false);
@@ -145,6 +145,11 @@ const [menuMessaggio, setMenuMessaggio] = useState("");
       window.removeEventListener("resize", aggiorna);
     };
   }, []);
+
+  // Conta gli accessi in chat come ospite (una volta per sessione).
+  useEffect(() => {
+    if (!uid) registraAccesso("ospitiChat");
+  }, [uid]);
 
   useEffect(() => {
     const q = query(
@@ -377,7 +382,6 @@ const fissaMessaggio = async (messaggio) => {
       pinnedAt: serverTimestamp(),
     });
 
-    setMenuMessaggio("");
   } catch (error) {
     console.error(error);
     setErrore("Impossibile fissare il messaggio.");
@@ -389,7 +393,6 @@ const rimuoviFissato = async (messageId) => {
 
   try {
     await deleteDoc(doc(db, "chatPins", messageId));
-    setMenuMessaggio("");
   } catch (error) {
     console.error(error);
     setErrore("Impossibile rimuovere il messaggio fissato.");
@@ -465,14 +468,11 @@ const elimina = async (messaggio) => {
       }
     }
 
-    setMenuMessaggio("");
   } catch (error) {
     console.error(error);
     setErrore("Impossibile eliminare il messaggio.");
   }
 };
-
-  let ultimoGiorno = "";
 
 useEffect(() => {
   const q = auth.currentUser
@@ -505,6 +505,10 @@ useEffect(() => {
     }
   );
 }, []);
+
+  const dateMessaggi = messaggi.map((m) =>
+    m.createdAt?.toDate ? m.createdAt.toDate() : new Date()
+  );
 
   return (
     <section className={"chat" + (tastiera ? " chat--tastiera" : "")}>
@@ -614,16 +618,16 @@ useEffect(() => {
           <p className="chat__vuota">Nessun messaggio. Scrivi tu per primo!</p>
         )}
 
-        {messaggi.map((m) => {
-          const data = m.createdAt?.toDate ? m.createdAt.toDate() : new Date();
-          const giorno = data.toDateString();
+        {messaggi.map((m, indice) => {
+          const data = dateMessaggi[indice];
+          const precedente = dateMessaggi[indice - 1];
           const separatore =
-            giorno !== ultimoGiorno ? (
+            !precedente ||
+            precedente.toDateString() !== data.toDateString() ? (
               <div className="chat__giorno" key={`g-${m.id}`}>
                 {etichettaGiorno(data)}
               </div>
             ) : null;
-          ultimoGiorno = giorno;
 
           const puoEliminare = isAdmin || (Boolean(uid) && m.senderId === uid);
 

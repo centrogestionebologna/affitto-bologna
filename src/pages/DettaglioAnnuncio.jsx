@@ -21,19 +21,20 @@ function DettaglioAnnuncio({ tipo = PROPERTIES }) {
   const [annuncio, setAnnuncio] = useState(null);
   const [segnalazioni, setSegnalazioni] = useState(0);
   const [approvata, setApprovata] = useState(false);
-  const [caricamento, setCaricamento] = useState(true);
+  const [caricatiPer, setCaricatiPer] = useState(null);
   const [errore, setErrore] = useState("");
+  const caricamento = caricatiPer !== id;
 
   useEffect(() => {
     let attivo = true;
-    setCaricamento(true);
-    setErrore("");
 
     const carica = async () => {
       try {
         const snap = await getDoc(doc(db, tipo, id));
 
         if (!attivo) return;
+
+        setErrore("");
 
         if (!snap.exists()) {
           setAnnuncio(null);
@@ -56,9 +57,12 @@ function DettaglioAnnuncio({ tipo = PROPERTIES }) {
         }
       } catch (error) {
         console.error(error);
-        if (attivo) setErrore("Impossibile caricare l'annuncio.");
+        if (attivo) {
+          setAnnuncio(null);
+          setErrore("Impossibile caricare l'annuncio.");
+        }
       } finally {
-        if (attivo) setCaricamento(false);
+        if (attivo) setCaricatiPer(id);
       }
     };
 
