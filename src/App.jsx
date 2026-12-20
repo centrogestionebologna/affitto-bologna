@@ -18,7 +18,6 @@ import Notifiche from "./pages/Notifiche";
 import Chat from "./pages/Chat";
 import AdminDashboard from "./pages/AdminDashboard";
 import AccessoTest from "./pages/AccessoTest";
-import PubblicaOspite from "./pages/PubblicaOspite";
 
 import Caricamento from "./components/Caricamento";
 import Navbar from "./components/Navbar";
@@ -105,33 +104,12 @@ function AppPubblica() {
                 Affitto Bologna
               </Link>
               <div className="topbar__destra">
-                <Link to="/pubblica" className="topbar__accesso">
-                  Pubblica annuncio
-                </Link>
                 <Link to="/" className="topbar__accesso">
                   Accedi
                 </Link>
               </div>
             </header>
             <Chat />
-          </>
-        }
-      />
-      <Route
-        path="/pubblica"
-        element={
-          <>
-            <header className="topbar">
-              <Link to="/" className="brand">
-                Affitto Bologna
-              </Link>
-              <div className="topbar__destra">
-                <Link to="/" className="topbar__accesso">
-                  Accedi
-                </Link>
-              </div>
-            </header>
-            <PubblicaOspite />
           </>
         }
       />
