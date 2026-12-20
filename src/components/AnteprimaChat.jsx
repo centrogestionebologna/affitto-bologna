@@ -89,7 +89,6 @@ function leggiMessaggio(documento) {
 function AnteprimaChat({
   onAccedi,
   onOspite,
-  onPubblica,
   caricamento = false,
   errore = "",
   nota = "",
@@ -301,17 +300,6 @@ function AnteprimaChat({
               disabled={caricamento}
             >
               Entra in chat come ospite
-            </button>
-          )}
-
-          {onPubblica && (
-            <button
-              type="button"
-              className="gruppo-sheet__bottone gruppo-sheet__bottone--ospite"
-              onClick={onPubblica}
-              disabled={caricamento}
-            >
-              Pubblica un annuncio come ospite
             </button>
           )}
 
