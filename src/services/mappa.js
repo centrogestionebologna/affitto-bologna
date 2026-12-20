@@ -1,0 +1,54 @@
+import { auth } from "../firebase";
+
+const WORKER_MAPPA =
+  import.meta.env.VITE_MAPPA_WORKER_URL ||
+  "https://affitto-bologna-mappa.centrogestionebologna.workers.dev";
+
+async function chiamaWorker(percorso, body) {
+  const utente = auth.currentUser;
+
+  if (!utente) {
+    throw new Error("Devi accedere come amministratore.");
+  }
+
+  const token = await utente.getIdToken();
+
+  let risposta;
+  try {
+    risposta = await fetch(`${WORKER_MAPPA}${percorso}`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify(body),
+    });
+  } catch (error) {
+    throw new Error("Servizio mappa non raggiungibile. Riprova tra poco.", {
+      cause: error,
+    });
+  }
+
+  let dati;
+  try {
+    dati = await risposta.json();
+  } catch {
+    throw new Error("Risposta non valida dal servizio mappa.");
+  }
+
+  if (!risposta.ok || !dati?.ok) {
+    throw new Error(
+      dati?.error || `Errore del servizio mappa (${risposta.status}).`
+    );
+  }
+
+  return dati;
+}
+
+export async function estraiAnnuncioDaTesto(testo) {
+  return chiamaWorker("/api/estrai", { testo });
+}
+
+export async function geocodificaIndirizzo(address, zone = "") {
+  return chiamaWorker("/api/geocode", { address, zone });
+}

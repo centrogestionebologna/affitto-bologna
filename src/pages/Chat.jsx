@@ -18,6 +18,7 @@ import {
 import { auth, db } from "../firebase";
 import useUtente from "../hooks/useUtente";
 import { registraAccesso } from "../services/statistiche";
+import { archiviaEdEliminaMessaggio } from "../services/chat";
 import {
   ROOMMATES,
   nomePubblico,
@@ -441,21 +442,16 @@ const raggiungiMessaggio = (messageId) => {
 const elimina = async (messaggio) => {
   const id = messaggio.id;
 
-  if (!window.confirm("Eliminare questo messaggio?")) return;
+  if (
+    !window.confirm(
+      "Eliminare questo messaggio? Verrà salvato nella lista dei messaggi eliminati, visibile solo agli amministratori."
+    )
+  ) {
+    return;
+  }
 
   try {
-    await deleteDoc(doc(db, "chatMessages", id));
-
-    if (messaggio.hasContact) {
-      try {
-        await deleteDoc(doc(db, "chatContacts", id));
-      } catch (contactError) {
-        console.error(
-          "Il messaggio è stato eliminato, ma il contatto nascosto non è stato rimosso:",
-          contactError
-        );
-      }
-    }
+    await archiviaEdEliminaMessaggio(messaggio);
 
     if (isAdmin && messaggioGiaFissato(id)) {
       try {
@@ -719,8 +715,15 @@ useEffect(() => {
                     <span className="msg__ospite">Ospite</span>
                   ) : (
                     <span
-                      className="msg__nome"
-                      style={{ color: coloreNome(m.senderId) }}
+                      className={
+                        "msg__nome" +
+                        (m.senderRole === "admin" ? " msg__nome--admin" : "")
+                      }
+                      style={
+                        m.senderRole === "admin"
+                          ? undefined
+                          : { color: coloreNome(m.senderId) }
+                      }
                     >
                       {m.senderName || "Utente"}
                       {m.senderRole === "admin" && (

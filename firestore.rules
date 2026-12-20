@@ -51,6 +51,58 @@ service cloud.firestore {
             && get(p).data.get('chatWriteMode', 'all') == 'all');
     }
 
+    // Annuncio pubblicato senza account. Il token segreto (salvato in
+    // guestListingSecrets, non leggibile dagli utenti) permette di
+    // eliminarlo per 10 minuti.
+    function annuncioOspiteValido(listingId) {
+      let d = request.resource.data;
+      return request.auth == null
+        && d.guest == true
+        && d.ownerId == ''
+        && d.status == 'active'
+        && d.verified == false
+        && d.reportsCount == 0
+        && d.likes == 0
+        && d.dislikes == 0
+        && d.createdAt == request.time
+        && d.contactInApp == false
+        && d.keys().hasOnly([
+          'title', 'description', 'monthlyPrice', 'expensesExcluded',
+          'expensesAmount', 'deposit', 'availableFrom', 'zone', 'subzone',
+          'propertyType', 'genderPreference', 'occupationPreference',
+          'durationPreference', 'petsAllowed', 'smokersAllowed', 'photos',
+          'propertyTypes', 'selfInfo', 'hiddenFields', 'roommateType',
+          'ownerId', 'publicId', 'status', 'verified', 'reportsCount',
+          'likes', 'dislikes', 'createdAt', 'guest', 'contactInApp'
+        ])
+        && d.title is string
+        && d.title.size() > 0
+        && d.title.size() <= 100
+        && d.description is string
+        && d.description.size() > 0
+        && d.description.size() <= 3000
+        && (d.monthlyPrice is int || d.monthlyPrice is float)
+        && d.monthlyPrice > 0
+        && d.zone is string
+        && d.zone.size() > 0
+        && d.availableFrom is string
+        && d.availableFrom.size() > 0
+        && d.photos is list
+        && d.photos.size() <= 5
+        && existsAfter(/databases/$(database)/documents/guestListingSecrets/$(listingId))
+        && getAfter(/databases/$(database)/documents/guestListingSecrets/$(listingId)).data.listingId == listingId
+        && getAfter(/databases/$(database)/documents/guestListingSecrets/$(listingId)).data.deleted == false;
+    }
+
+    function annuncioOspiteEliminabile(listingId) {
+      let segreto = /databases/$(database)/documents/guestListingSecrets/$(listingId);
+      return request.auth == null
+        && resource.data.guest == true
+        && exists(segreto)
+        && get(segreto).data.deleted == true
+        && request.time < resource.data.createdAt + duration.value(10, 'm');
+    }
+
     // Messaggio scritto senza account: resta anonimo e non può contenere
     // un nome o un id di un utente registrato.
     function messaggioOspiteValido() {
@@ -96,16 +148,83 @@ service cloud.firestore {
 
     match /properties/{id} {
       allow read: if signed();
-      allow create: if attivo() && request.resource.data.ownerId == request.auth.uid;
-      allow update, delete: if signed()
+      allow create: if (attivo() && request.resource.data.ownerId == request.auth.uid)
+        || annuncioOspiteValido(id);
+      allow update: if signed()
         && (resource.data.ownerId == request.auth.uid || isAdmin());
+      allow delete: if (signed()
+          && (resource.data.ownerId == request.auth.uid || isAdmin()))
+        || annuncioOspiteEliminabile(id);
     }
 
     match /roommateAds/{id} {
       allow read: if signed();
-      allow create: if attivo() && request.resource.data.ownerId == request.auth.uid;
-      allow update, delete: if signed()
+      allow create: if (attivo() && request.resource.data.ownerId == request.auth.uid)
+        || (annuncioOspiteValido(id)
+            && request.resource.data.roommateType in ['offro', 'cerco']);
+      allow update: if signed()
         && (resource.data.ownerId == request.auth.uid || isAdmin());
+      allow delete: if (signed()
+          && (resource.data.ownerId == request.auth.uid || isAdmin()))
+        || annuncioOspiteEliminabile(id);
+    }
+
+    // Token segreto degli annunci ospite: serve solo per l'eliminazione.
+    // Nessun utente normale può leggerlo.
+    match /guestListingSecrets/{listingId} {
+      allow read: if isAdmin();
+      allow create: if request.auth == null
+        && request.resource.data.keys().hasOnly(['token', 'listingId', 'deleted', 'createdAt'])
+        && request.resource.data.token is string
+        && request.resource.data.token.size() >= 32
+        && request.resource.data.listingId == listingId
+        && request.resource.data.deleted == false
+        && request.resource.data.createdAt == request.time;
+      allow update: if request.auth == null
+        && request.resource.data.keys().hasOnly(['token', 'listingId', 'deleted', 'deletedWith', 'createdAt'])
+        && request.resource.data.deleted == true
+        && request.resource.data.deletedWith == resource.data.token
+        && request.resource.data.token == resource.data.token
+        && request.resource.data.listingId == resource.data.listingId
+        && request.resource.data.createdAt == resource.data.createdAt
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['deleted', 'deletedWith'])
+        && request.time < resource.data.createdAt + duration.value(10, 'm');
+      allow delete: if isAdmin() || resource.data.deleted == true;
+    }
+
+    // Archivio dei messaggi eliminati dalla chat: visibile solo agli admin.
+    match /deletedMessages/{messageId} {
+      allow read, delete: if isAdmin();
+      allow create: if signed()
+        && request.resource.data.keys().hasOnly([
+          'originalId', 'type', 'text', 'event', 'listingId', 'listingType',
+          'listingTitle', 'senderId', 'senderName', 'senderRole', 'guest',
+          'hasContact', 'originalCreatedAt', 'deletedAt', 'deletedBy'
+        ])
+        && request.resource.data.originalId is string
+        && request.resource.data.originalId.size() > 0
+        && request.resource.data.deletedBy == request.auth.uid
+        && request.resource.data.deletedAt == request.time
+        && request.resource.data.text is string
+        && request.resource.data.text.size() <= 1000
+        && request.resource.data.type in ['user', 'listing']
+        && exists(/databases/$(database)/documents/chatMessages/$(request.resource.data.originalId))
+        && (
+          isAdmin()
+          || get(/databases/$(database)/documents/chatMessages/$(request.resource.data.originalId)).data.senderId == request.auth.uid
+        );
+    }
+
+    // Comunicazioni di servizio pubblicate dagli admin.
+    match /comunicazioniServizio/{id} {
+      allow read: if signed();
+      allow create, update, delete: if isAdmin();
+    }
+
+    // Posizione degli annunci sulla mappa: indirizzo e coordinate sono
+    // visibili e modificabili solo dagli amministratori.
+    match /listingLocations/{listingId} {
+      allow read, create, update, delete: if isAdmin();
     }
 
     match /chatMessages/{id} {

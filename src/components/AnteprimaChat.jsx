@@ -89,6 +89,7 @@ function leggiMessaggio(documento) {
 function AnteprimaChat({
   onAccedi,
   onOspite,
+  onPubblica,
   caricamento = false,
   errore = "",
   nota = "",
@@ -209,8 +210,15 @@ function AnteprimaChat({
                       <span className="msg__ospite">Ospite</span>
                     ) : (
                       <span
-                        className="msg__nome"
-                        style={{ color: coloreNome(m.senderId) }}
+                        className={
+                          "msg__nome" +
+                          (m.senderRole === "admin" ? " msg__nome--admin" : "")
+                        }
+                        style={
+                          m.senderRole === "admin"
+                            ? undefined
+                            : { color: coloreNome(m.senderId) }
+                        }
                       >
                         {m.senderName}
                         {m.senderRole === "admin" && (
@@ -285,6 +293,17 @@ function AnteprimaChat({
               disabled={caricamento}
             >
               Entra in chat come ospite
+            </button>
+          )}
+
+          {onPubblica && (
+            <button
+              type="button"
+              className="gruppo-sheet__bottone gruppo-sheet__bottone--ospite"
+              onClick={onPubblica}
+              disabled={caricamento}
+            >
+              Pubblica un annuncio come ospite
             </button>
           )}
 

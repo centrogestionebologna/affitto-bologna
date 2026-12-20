@@ -192,6 +192,7 @@ export async function esci() {
 const TITOLI = {
   contact: "📨 Nuova richiesta di contatto",
   edit: "✏️ Annuncio modificato",
+  service: "📢 Comunicazione di servizio",
 };
 
 function titoloNotifica({ type, decision, message }) {

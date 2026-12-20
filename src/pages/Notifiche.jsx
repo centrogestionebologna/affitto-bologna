@@ -12,12 +12,14 @@ import {
 
 import { auth, db } from "../firebase";
 import PageContainer from "../components/PageContainer";
+import ComunicazioniServizio from "../components/ComunicazioniServizio";
 import { percorsoDettaglio, secondi } from "../utils/helpers";
 
 const ICONE = {
   contact: "📨",
   favorite: "❤️",
   edit: "✏️",
+  service: "📢",
 };
 
 const iconaNotifica = (notifica) => {
@@ -109,6 +111,8 @@ function Notifiche() {
   return (
     <PageContainer>
       <h1 className="titolo-pagina">🔔 Notifiche</h1>
+
+      <ComunicazioniServizio />
 
       {caricamento ? (
         <p className="caricamento">Caricamento notifiche...</p>

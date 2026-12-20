@@ -13,6 +13,7 @@ import {
   notificaModificaAnnuncio,
   pubblicaInChat,
 } from "../services/annunci";
+import { creaAnnuncioOspite } from "../services/ospiti";
 import {
   DURATE,
   GENERE_PERSONA,
@@ -41,6 +42,7 @@ const VUOTO = {
   durationPreference: "Indifferente",
   petsAllowed: false,
   smokersAllowed: false,
+  contactInApp: false,
 };
 
 const OCC_PREFERENZA = {
@@ -68,6 +70,7 @@ function daIniziale(a) {
     durationPreference: a.durationPreference || VUOTO.durationPreference,
     petsAllowed: !!a.petsAllowed,
     smokersAllowed: !!a.smokersAllowed,
+    contactInApp: !!a.contactInApp,
   };
 }
 
@@ -102,7 +105,7 @@ function Chip({ attivo, onClick, children }) {
 }
 
 // tipo: "properties" | "roommateAds". roommateType: "offro" | "cerco"
-function AnnuncioForm({ tipo, roommateType, iniziale, onSaved, onCancel }) {
+function AnnuncioForm({ tipo, roommateType, iniziale, ospite = false, onSaved, onCancel }) {
   const modifica = Boolean(iniziale);
   const tipoCoinquilino = iniziale?.roommateType || roommateType;
   const cerco = tipo === ROOMMATES && tipoCoinquilino === "cerco";
@@ -180,6 +183,7 @@ function AnnuncioForm({ tipo, roommateType, iniziale, onSaved, onCancel }) {
       petsAllowed: f.petsAllowed,
       smokersAllowed: f.smokersAllowed,
       photos,
+      contactInApp: ospite ? false : !!f.contactInApp,
     };
 
     if (cerco) {
@@ -197,9 +201,16 @@ function AnnuncioForm({ tipo, roommateType, iniziale, onSaved, onCancel }) {
     setInvio(true);
 
     try {
-      if (modifica) {
+      if (ospite) {
+        const record = await creaAnnuncioOspite(tipo, {
+          ...dati,
+          ...(tipo === ROOMMATES ? { roommateType: tipoCoinquilino } : {}),
+        });
+        onSaved("Annuncio pubblicato!", record);
+      } else if (modifica) {
         await updateDoc(doc(db, tipo, iniziale.id), dati);
         await notificaModificaAnnuncio(iniziale.id, tipo, dati.title);
+        onSaved("Annuncio aggiornato!");
       } else {
         const ref = await addDoc(collection(db, tipo), {
           ...dati,
@@ -223,9 +234,8 @@ function AnnuncioForm({ tipo, roommateType, iniziale, onSaved, onCancel }) {
           tipo,
           "new"
         );
+        onSaved("Annuncio pubblicato!");
       }
-
-      onSaved(modifica ? "Annuncio aggiornato!" : "Annuncio pubblicato!");
     } catch (error) {
       console.error(error);
       setErrore("Errore nel salvataggio: " + error.message);
@@ -248,6 +258,13 @@ function AnnuncioForm({ tipo, roommateType, iniziale, onSaved, onCancel }) {
       noValidate
     >
       <h3>{titoloForm}</h3>
+
+      {ospite && (
+        <p className="alert alert--ok">
+          👤 Stai pubblicando come ospite. Potrai eliminare l&apos;annuncio
+          entro 10 minuti da questo browser.
+        </p>
+      )}
 
       <div className="campo">
         <label htmlFor="a-titolo">Titolo annuncio</label>
@@ -473,6 +490,29 @@ function AnnuncioForm({ tipo, roommateType, iniziale, onSaved, onCancel }) {
           </>
         )}
       </div>
+
+      {!ospite && (
+        <div className="blocco">
+          <h4>💬 Come vuoi essere contattato?</h4>
+
+          <label className="check">
+            <input
+              type="checkbox"
+              checked={!!f.contactInApp}
+              onChange={(e) =>
+                setF((p) => ({ ...p, contactInApp: e.target.checked }))
+              }
+            />
+            Voglio essere contattato in app, senza pubblicare telefono o email
+          </label>
+
+          <p className="tenue">
+            L&apos;annuncio mostra il badge «💬 Contattabile in app». Chi è
+            interessato usa il pulsante «Contatta» e tu ricevi la richiesta in
+            «I miei annunci».
+          </p>
+        </div>
+      )}
 
       <div className="blocco">
         <h4>Foto (facoltative)</h4>

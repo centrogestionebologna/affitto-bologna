@@ -44,6 +44,7 @@ function Login() {
     <AnteprimaChat
       onAccedi={loginGoogle}
       onOspite={() => navigate("/chat")}
+      onPubblica={() => navigate("/pubblica")}
       caricamento={caricamento}
       errore={errore}
       nota={

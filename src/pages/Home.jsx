@@ -1,6 +1,7 @@
 import { Link } from "react-router-dom";
 
 import PageContainer from "../components/PageContainer";
+import ComunicazioniServizio from "../components/ComunicazioniServizio";
 import { esci } from "../services/push";
 
 function Home() {
@@ -25,6 +26,8 @@ function Home() {
           </Link>
         </div>
       </section>
+
+      <ComunicazioniServizio />
 
       <button type="button" className="btn btn--sec btn--piccolo" onClick={() => esci()}>
         Logout

@@ -46,11 +46,11 @@ function DettaglioAnnuncio({ tipo = PROPERTIES }) {
 
         try {
           const [proprietario, richiesta] = await Promise.all([
-            getDoc(doc(db, "users", dati.ownerId)),
+            dati.ownerId ? getDoc(doc(db, "users", dati.ownerId)) : Promise.resolve(null),
             getDoc(doc(db, "contactRequests", `${auth.currentUser.uid}_${dati.id}`)),
           ]);
           if (!attivo) return;
-          setSegnalazioni(proprietario.data()?.reportsCount || 0);
+          setSegnalazioni(proprietario?.data()?.reportsCount || 0);
           setApprovata(richiesta.exists() && richiesta.data().status === "approved");
         } catch (error) {
           console.error(error);
@@ -94,7 +94,8 @@ function DettaglioAnnuncio({ tipo = PROPERTIES }) {
     );
   }
 
-  const mio = annuncio.ownerId === auth.currentUser.uid;
+  const ospite = annuncio.guest === true || !annuncio.ownerId;
+  const mio = !ospite && annuncio.ownerId === auth.currentUser.uid;
   const haFoto = annuncio.photos?.length > 0;
 
   return (
@@ -112,15 +113,17 @@ function DettaglioAnnuncio({ tipo = PROPERTIES }) {
 
           <ListingInfo a={annuncio} tipo={tipo} />
 
-          <div className="scheda proprietario">
-            <h3>Affidabilità di chi pubblica</h3>
-            <p>
-              🚩 Segnalazioni ricevute: <strong>{segnalazioni}</strong>
-            </p>
-            <p>
-              <ValutazioneSintetica userId={annuncio.ownerId} />
-            </p>
-          </div>
+          {!ospite && (
+            <div className="scheda proprietario">
+              <h3>Affidabilità di chi pubblica</h3>
+              <p>
+                🚩 Segnalazioni ricevute: <strong>{segnalazioni}</strong>
+              </p>
+              <p>
+                <ValutazioneSintetica userId={annuncio.ownerId} />
+              </p>
+            </div>
+          )}
 
           <div className="card__azioni">
             {mio ? (
@@ -139,7 +142,9 @@ function DettaglioAnnuncio({ tipo = PROPERTIES }) {
         </div>
       </div>
 
-      <Recensioni userId={annuncio.ownerId} puoiRecensire={approvata} />
+      {!ospite && (
+        <Recensioni userId={annuncio.ownerId} puoiRecensire={approvata} />
+      )}
 
       {tipo === PROPERTIES && (
         <Suggerimenti referenti={[annuncio]} esclusi={[annuncio.id]} />

@@ -70,8 +70,9 @@ function ContattaModal({ annuncio, tipo, chiudi, inviata }) {
         <form onSubmit={invia}>
           <h3>📨 Richiesta di contatto</h3>
           <p className="tenue">
-            Presentati al proprietario. Se approva la richiesta, riceverà il tuo
-            contatto; riceverai una notifica con la sua decisione.
+            {annuncio.contactInApp
+              ? "Questo annuncio riceve richieste solo in app: il proprietario non pubblica telefono o email. Presentati e attendi la sua decisione."
+              : "Presentati al proprietario. Se approva la richiesta, riceverà il tuo contatto; riceverai una notifica con la sua decisione."}
           </p>
 
           <div className="campo">
@@ -123,9 +124,13 @@ function ContattaButton({ annuncio, tipo }) {
     };
   }, [annuncio.id]);
 
+  const etichettaBase = annuncio.contactInApp
+    ? "💬 Contatta in app"
+    : "📨 Contatta";
+
   const etichette = {
-    caricamento: "📨 Contatta",
-    libero: "📨 Contatta",
+    caricamento: etichettaBase,
+    libero: etichettaBase,
     pending: "⏳ Richiesta inviata",
     approved: "✅ Richiesta approvata",
     rejected: "❌ Richiesta non accettata",
@@ -243,13 +248,21 @@ function SegnalaModal({ annuncio, tipo, chiudi }) {
 
 function AzioniAnnuncio({ annuncio, tipo, salvato, onToggleSalva }) {
   const [segnalaAperto, setSegnalaAperto] = useState(false);
+  const ospite = annuncio.guest === true || !annuncio.ownerId;
 
-  if (annuncio.ownerId === auth.currentUser.uid) return null;
+  if (!ospite && annuncio.ownerId === auth.currentUser.uid) return null;
 
   return (
     <>
       <SalvaButton salvato={salvato} onToggle={onToggleSalva} />
-      <ContattaButton annuncio={annuncio} tipo={tipo} />
+      {ospite ? (
+        <p className="tenue">
+          👤 Annuncio inserito da un ospite: non è possibile contattarlo
+          dall&apos;app.
+        </p>
+      ) : (
+        <ContattaButton annuncio={annuncio} tipo={tipo} />
+      )}
       <button
         type="button"
         className="btn btn--sec"

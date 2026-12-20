@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import {
+  addDoc,
   collection,
   deleteDoc,
   doc,
@@ -11,13 +12,17 @@ import {
   query,
   serverTimestamp,
   setDoc,
+  Timestamp,
   updateDoc,
   where,
+  writeBatch,
 } from "firebase/firestore";
 
 import { auth, db } from "../firebase";
 import PageContainer from "../components/PageContainer";
+import MappaAdmin from "./MappaAdmin";
 import useUtente from "../hooks/useUtente";
+import { archiviaEdEliminaMessaggio } from "../services/chat";
 import { dataOggi } from "../services/statistiche";
 import {
   PROPERTIES,
@@ -31,8 +36,11 @@ const TABS = [
   ["impostazioni", "⚙️ Impostazioni"],
   ["utenti", "👤 Utenti"],
   ["annunci", "🏠 Annunci"],
+  ["mappa", "🗺 Mappa"],
   ["segnalazioni", "🚩 Segnalazioni"],
   ["chat", "💬 Chat"],
+  ["eliminati", "🗑 Eliminati"],
+  ["comunicazioni", "📢 Comunicazioni"],
 ];
 
 const CONTATORI = [
@@ -438,7 +446,8 @@ function AnnunciAdmin({ utenti }) {
             </span>
             <br />
             <small className="tenue">
-              ID #{a.publicId} · di {nomeUtente(utenti[a.ownerId])} ·{" "}
+              ID #{a.publicId} · di{" "}
+              {a.guest ? "Ospite" : nomeUtente(utenti[a.ownerId])} ·{" "}
               <span className={a.status === "active" ? "stato stato--attivo" : "stato stato--off"}>
                 {a.status === "active" ? "ATTIVO" : "NON DISPONIBILE"}
               </span>
@@ -600,17 +609,16 @@ function ChatAdmin({ utenti }) {
   const lista = [...dati].sort((a, b) => secondi(b.createdAt) - secondi(a.createdAt));
 
   const elimina = async (m) => {
+    if (
+      !window.confirm(
+        "Eliminare questo messaggio? Verrà salvato nella lista dei messaggi eliminati."
+      )
+    ) {
+      return;
+    }
+
     try {
-      await deleteDoc(doc(db, "chatMessages", m.id));
-
-      if (m.hasContact) {
-        try {
-          await deleteDoc(doc(db, "chatContacts", m.id));
-        } catch (contactError) {
-          console.error("Contatto nascosto non rimosso:", contactError);
-        }
-      }
-
+      await archiviaEdEliminaMessaggio(m);
       setDati((l) => l.filter((x) => x.id !== m.id));
     } catch (error) {
       console.error(error);
@@ -639,6 +647,284 @@ function ChatAdmin({ utenti }) {
           <button type="button" className="btn btn--pericolo btn--piccolo" onClick={() => elimina(m)}>
             🗑 Elimina
           </button>
+        </div>
+      ))}
+    </Stato>
+  );
+}
+
+/* ---------- Messaggi eliminati ---------- */
+function Eliminati({ utenti }) {
+  const { dati, setDati, caricamento, errore } = useRaccolta("deletedMessages", 200);
+
+  const lista = [...dati].sort(
+    (a, b) => secondi(b.deletedAt) - secondi(a.deletedAt)
+  );
+
+  const eliminaDefinitivamente = async (m) => {
+    if (!window.confirm("Eliminare definitivamente questo messaggio dall'archivio?")) {
+      return;
+    }
+    try {
+      await deleteDoc(doc(db, "deletedMessages", m.id));
+      setDati((l) => l.filter((x) => x.id !== m.id));
+    } catch (error) {
+      console.error(error);
+      alert("Operazione non riuscita.");
+    }
+  };
+
+  return (
+    <Stato caricamento={caricamento} errore={errore}>
+      <p className="tenue">
+        Archivio dei messaggi eliminati dalla chat. Questa lista è visibile solo
+        agli amministratori. Totale: {lista.length}.
+      </p>
+
+      {lista.length === 0 && (
+        <p className="tenue">Nessun messaggio eliminato.</p>
+      )}
+
+      {lista.map((m) => (
+        <div className="scheda admin-riga" key={m.id}>
+          <div>
+            <small className="tenue">
+              {m.type === "listing"
+                ? "🏠 Messaggio di servizio"
+                : m.guest
+                  ? "👤 Ospite"
+                  : `👤 ${m.senderName || nomeUtente(utenti[m.senderId])}`}
+              {m.originalCreatedAt?.toDate
+                ? ` · scritto il ${m.originalCreatedAt.toDate().toLocaleString("it-IT")}`
+                : ""}
+              <br />
+              🗑 Eliminato da{" "}
+              {m.deletedBy === auth.currentUser.uid
+                ? "te"
+                : nomeUtente(utenti[m.deletedBy])}
+              {m.deletedAt?.toDate
+                ? ` · ${m.deletedAt.toDate().toLocaleString("it-IT")}`
+                : ""}
+            </small>
+            <br />
+            {m.text || "(messaggio vuoto)"}
+          </div>
+          <button
+            type="button"
+            className="btn btn--pericolo btn--piccolo"
+            onClick={() => eliminaDefinitivamente(m)}
+          >
+            🗑 Elimina
+          </button>
+        </div>
+      ))}
+    </Stato>
+  );
+}
+
+/* ---------- Comunicazioni di servizio ---------- */
+function ComunicazioniAdmin({ utenti }) {
+  const { dati, setDati, caricamento, errore } = useRaccolta("comunicazioniServizio", 100);
+  const [titolo, setTitolo] = useState("");
+  const [testo, setTesto] = useState("");
+  const [invio, setInvio] = useState(false);
+  const [messaggio, setMessaggio] = useState("");
+  const [erroreInvio, setErroreInvio] = useState("");
+
+  const lista = [...dati].sort(
+    (a, b) => secondi(b.createdAt) - secondi(a.createdAt)
+  );
+
+  const pubblica = async (e) => {
+    e.preventDefault();
+    const titoloPulito = titolo.trim();
+    const testoPulito = testo.trim();
+
+    if (!titoloPulito) return setErroreInvio("Inserisci il titolo.");
+    if (!testoPulito) return setErroreInvio("Inserisci il testo della comunicazione.");
+
+    setInvio(true);
+    setErroreInvio("");
+    setMessaggio("");
+
+    try {
+      const ref = await addDoc(collection(db, "comunicazioniServizio"), {
+        title: titoloPulito,
+        text: testoPulito,
+        active: true,
+        createdBy: auth.currentUser.uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+
+      const destinatari = Object.keys(utenti).filter(
+        (uid) => uid !== auth.currentUser.uid
+      );
+      let inviate = 0;
+      let fallite = 0;
+
+      for (let i = 0; i < destinatari.length; i += 400) {
+        const gruppo = destinatari.slice(i, i + 400);
+        const batch = writeBatch(db);
+
+        gruppo.forEach((uid) => {
+          batch.set(doc(collection(db, "notifications")), {
+            userId: uid,
+            type: "service",
+            message: `${titoloPulito}: ${testoPulito}`.slice(0, 900),
+            listingId: null,
+            listingType: null,
+            decision: null,
+            read: false,
+            createdAt: serverTimestamp(),
+          });
+        });
+
+        try {
+          await batch.commit();
+          inviate += gruppo.length;
+        } catch (error) {
+          console.error("Notifiche comunicazione non inviate:", error);
+          fallite += gruppo.length;
+        }
+      }
+
+      setDati((l) => [
+        {
+          id: ref.id,
+          title: titoloPulito,
+          text: testoPulito,
+          active: true,
+          createdAt: Timestamp.now(),
+        },
+        ...l,
+      ]);
+      setTitolo("");
+      setTesto("");
+      setMessaggio(
+        inviate > 0
+          ? `Comunicazione pubblicata. Notifica inviata a ${inviate} utenti${
+              fallite ? ` (${fallite} non riuscite)` : ""
+            }.`
+          : "Comunicazione pubblicata."
+      );
+    } catch (error) {
+      console.error(error);
+      setErroreInvio("Pubblicazione non riuscita.");
+    } finally {
+      setInvio(false);
+    }
+  };
+
+  const cambiaVisibile = async (c) => {
+    try {
+      const nuovo = c.active === false;
+      await updateDoc(doc(db, "comunicazioniServizio", c.id), {
+        active: nuovo,
+        updatedAt: serverTimestamp(),
+      });
+      setDati((l) =>
+        l.map((x) => (x.id === c.id ? { ...x, active: nuovo } : x))
+      );
+    } catch (error) {
+      console.error(error);
+      alert("Operazione non riuscita.");
+    }
+  };
+
+  const eliminaComunicazione = async (c) => {
+    if (!window.confirm("Eliminare questa comunicazione?")) return;
+    try {
+      await deleteDoc(doc(db, "comunicazioniServizio", c.id));
+      setDati((l) => l.filter((x) => x.id !== c.id));
+    } catch (error) {
+      console.error(error);
+      alert("Operazione non riuscita.");
+    }
+  };
+
+  return (
+    <Stato caricamento={caricamento} errore={errore}>
+      <form className="scheda" onSubmit={pubblica} noValidate>
+        <h3>📢 Nuova comunicazione di servizio</h3>
+        <p className="tenue">
+          La comunicazione appare nella Home e in Notifiche. Ogni utente
+          registrato riceve anche una notifica nell&apos;app.
+        </p>
+
+        <div className="campo">
+          <label htmlFor="com-titolo">Titolo</label>
+          <input
+            id="com-titolo"
+            type="text"
+            maxLength={100}
+            value={titolo}
+            onChange={(e) => setTitolo(e.target.value)}
+          />
+        </div>
+
+        <div className="campo">
+          <label htmlFor="com-testo">Testo</label>
+          <textarea
+            id="com-testo"
+            maxLength={1000}
+            rows={3}
+            value={testo}
+            onChange={(e) => setTesto(e.target.value)}
+          />
+        </div>
+
+        {erroreInvio && <p className="alert alert--errore">{erroreInvio}</p>}
+        {messaggio && <p className="alert alert--ok">{messaggio}</p>}
+
+        <button
+          type="submit"
+          className="btn btn--primario"
+          disabled={invio}
+        >
+          {invio ? "Pubblicazione..." : "📢 Pubblica comunicazione"}
+        </button>
+      </form>
+
+      <h2 className="sezione__titolo">Comunicazioni pubblicate</h2>
+      {lista.length === 0 && (
+        <p className="tenue">Nessuna comunicazione pubblicata.</p>
+      )}
+
+      {lista.map((c) => (
+        <div className="scheda admin-riga" key={c.id}>
+          <div>
+            <strong>📢 {c.title}</strong>{" "}
+            <span
+              className={
+                "badge " + (c.active === false ? "badge--rejected" : "badge--approved")
+              }
+            >
+              {c.active === false ? "Nascosta" : "Attiva"}
+            </span>
+            <p className="comunicazione__testo">{c.text}</p>
+            <small className="tenue">
+              {c.createdAt?.toDate
+                ? c.createdAt.toDate().toLocaleString("it-IT")
+                : ""}
+            </small>
+          </div>
+          <div className="form-azioni">
+            <button
+              type="button"
+              className="btn btn--sec btn--piccolo"
+              onClick={() => cambiaVisibile(c)}
+            >
+              {c.active === false ? "👁 Mostra" : "🙈 Nascondi"}
+            </button>
+            <button
+              type="button"
+              className="btn btn--pericolo btn--piccolo"
+              onClick={() => eliminaComunicazione(c)}
+            >
+              🗑 Elimina
+            </button>
+          </div>
         </div>
       ))}
     </Stato>
@@ -694,8 +980,11 @@ function AdminDashboard() {
       {tab === "impostazioni" && <Impostazioni />}
       {tab === "utenti" && <Utenti racc={utentiRacc} />}
       {tab === "annunci" && <AnnunciAdmin utenti={utenti} />}
+      {tab === "mappa" && <MappaAdmin />}
       {tab === "segnalazioni" && <Segnalazioni utenti={utenti} />}
       {tab === "chat" && <ChatAdmin utenti={utenti} />}
+      {tab === "eliminati" && <Eliminati utenti={utenti} />}
+      {tab === "comunicazioni" && <ComunicazioniAdmin utenti={utenti} />}
     </PageContainer>
   );
 }

@@ -108,7 +108,9 @@ export async function pubblicaInChat(annuncio, tipo, evento) {
     await addDoc(collection(db, "chatMessages"), {
       type: "listing",
       event: evento,
-      text: riepilogoChat(annuncio, tipo),
+      text:
+        riepilogoChat(annuncio, tipo) +
+        (annuncio.contactInApp ? " • 💬 Contattami in app" : ""),
       listingId: annuncio.id,
       listingType: tipo,
       listingTitle: annuncio.title || "",

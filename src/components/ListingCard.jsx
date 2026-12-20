@@ -17,6 +17,7 @@ export function StatoRiga({ a, tipo }) {
         {" | "}
         ID #{a.publicId}
         {a.verified && " | ✅ Verificato"}
+        {a.guest && " | 👤 Ospite"}
       </strong>
 
       {tipo === ROOMMATES && (
@@ -77,6 +78,9 @@ export function ListingInfo({ a, tipo, anteprima = false }) {
           🏠 {cerco ? "Cerco" : "Tipologia"}: {tipologie}
         </p>
         {prezzo}
+        {a.contactInApp && (
+          <p className="info__contatto-app">💬 Contattabile in app</p>
+        )}
         {deposito}
         {posizione}
         {genere}
@@ -93,6 +97,10 @@ export function ListingInfo({ a, tipo, anteprima = false }) {
       <p className="info__desc">{a.description}</p>
 
       {prezzo}
+
+      {a.contactInApp && (
+        <p className="info__contatto-app">💬 Contattabile in app</p>
+      )}
 
       {deposito}
 
