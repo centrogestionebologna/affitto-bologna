@@ -394,6 +394,29 @@ service cloud.firestore {
       allow delete: if isAdmin();
     }
 
+    // Contatore pubblico degli iscritti, mostrato nella pagina di accesso.
+    // Lettura libera; solo gli admin possono correggerlo. Un nuovo iscritto
+    // può solo aumentarlo di 1.
+    function contatoreIscrittiValido(nuovo, vecchio) {
+      return nuovo.keys().hasOnly(['iscritti', 'updatedAt'])
+        && nuovo.get('updatedAt', null) == request.time
+        && nuovo.get('iscritti', 0) is int
+        && nuovo.get('iscritti', 0) == vecchio.get('iscritti', 0) + 1;
+    }
+
+    match /statistichePubbliche/{id} {
+      allow read: if id == 'community';
+      allow create: if signed()
+        && id == 'community'
+        && request.resource.data.keys().hasOnly(['iscritti', 'updatedAt'])
+        && request.resource.data.iscritti == 1
+        && request.resource.data.updatedAt == request.time;
+      allow update: if id == 'community'
+        && (isAdmin()
+            || (signed() && contatoreIscrittiValido(request.resource.data, resource.data)));
+      allow delete: if isAdmin();
+    }
+
     // Dispositivi iscritti alle notifiche push: ognuno vede solo i propri.
     match /pushSubscriptions/{uid} {
       allow read, delete: if signed() && request.auth.uid == uid;

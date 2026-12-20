@@ -93,6 +93,7 @@ function AnteprimaChat({
   caricamento = false,
   errore = "",
   nota = "",
+  iscritti = null,
 }) {
   const [messaggi, setMessaggi] = useState(null);
   const [fissati, setFissati] = useState([]);
@@ -263,6 +264,13 @@ function AnteprimaChat({
             Accedi per leggere tutta la chat, cercare casa e coinquilini e
             pubblicare i tuoi annunci.
           </p>
+
+          {typeof iscritti === "number" && (
+            <p className="gruppo-sheet__iscritti">
+              👥 {iscritti.toLocaleString("it-IT")}{" "}
+              {iscritti === 1 ? "iscritto" : "iscritti"} alla community
+            </p>
+          )}
 
           {nota && (
             <p className="gruppo-sheet__nota gruppo-sheet__nota--evidenza" role="status">

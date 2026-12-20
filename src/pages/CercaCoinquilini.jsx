@@ -6,6 +6,7 @@ import PageContainer from "../components/PageContainer";
 import Filtri from "../components/Filtri.jsx";
 import ListingCard from "../components/ListingCard.jsx";
 import AzioniAnnuncio from "../components/AzioniAnnuncio.jsx";
+import MappaAnnunci from "../components/MappaAnnunci";
 import useFavorites from "../hooks/useFavorites";
 import { FILTRI_INIZIALI, ROOMMATES, filtraEOrdina } from "../utils/helpers";
 
@@ -71,6 +72,10 @@ function CercaCoinquilini() {
         setFiltri={setFiltri}
         mostraDeposito={tab === "offro"}
       />
+
+      {!caricamento && !errore && risultati.length > 0 && (
+        <MappaAnnunci annunci={risultati} tipo={ROOMMATES} />
+      )}
 
       {caricamento ? (
         <p className="caricamento">Caricamento annunci...</p>

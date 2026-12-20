@@ -112,6 +112,14 @@ function Panoramica() {
     ])
       .then((v) => {
         if (attivo) setConteggi(v);
+        // Allinea il contatore pubblico degli iscritti mostrato nel login.
+        setDoc(
+          doc(db, "statistichePubbliche", "community"),
+          { iscritti: v[0], updatedAt: serverTimestamp() },
+          { merge: true }
+        ).catch((error) =>
+          console.error("Contatore iscritti non aggiornato", error)
+        );
       })
       .catch((error) => {
         console.error(error);

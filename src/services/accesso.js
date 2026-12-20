@@ -1,4 +1,10 @@
-import { doc, getDoc, serverTimestamp, setDoc } from "firebase/firestore";
+import {
+  doc,
+  getDoc,
+  increment,
+  serverTimestamp,
+  setDoc,
+} from "firebase/firestore";
 
 import { db } from "../firebase";
 
@@ -28,5 +34,16 @@ export async function preparaProfilo(user) {
       { phone: "", email: user.email || "" },
       { merge: true }
     );
+
+    // Aggiorna il contatore pubblico degli iscritti.
+    try {
+      await setDoc(
+        doc(db, "statistichePubbliche", "community"),
+        { iscritti: increment(1), updatedAt: serverTimestamp() },
+        { merge: true }
+      );
+    } catch (error) {
+      console.error("Contatore iscritti non aggiornato", error);
+    }
   }
 }

@@ -6,6 +6,7 @@ import PageContainer from "../components/PageContainer";
 import Filtri from "../components/Filtri";
 import ListingCard from "../components/ListingCard.jsx";
 import AzioniAnnuncio from "../components/AzioniAnnuncio";
+import MappaAnnunci from "../components/MappaAnnunci";
 import Suggerimenti from "../components/Suggerimenti";
 import useFavorites from "../hooks/useFavorites";
 import { FILTRI_INIZIALI, PROPERTIES, filtraEOrdina } from "../utils/helpers";
@@ -61,6 +62,10 @@ function CercaCasa() {
       <h1 className="titolo-pagina">🔍 Cerca Casa</h1>
 
       <Filtri filtri={filtri} setFiltri={setFiltri} />
+
+      {!caricamento && !errore && risultati.length > 0 && (
+        <MappaAnnunci annunci={risultati} tipo={PROPERTIES} />
+      )}
 
       {caricamento ? (
         <p className="caricamento">Caricamento annunci...</p>
