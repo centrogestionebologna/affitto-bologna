@@ -19,12 +19,13 @@ import { auth, db } from "../firebase";
 import useUtente from "../hooks/useUtente";
 import { registraAccesso } from "../services/statistiche";
 import { archiviaEdEliminaMessaggio } from "../services/chat";
+import { pubblicaAnnuncioOspiteDaMessaggio } from "../services/ospiti";
 import {
   ROOMMATES,
   nomePubblico,
   percorsoDettaglio,
 } from "../utils/helpers";
-import { mascheraContatti } from "../utils/contatti";
+import { mascheraContatti, mascheraLink, trovaLink } from "../utils/contatti";
 import { MenuNavigazione } from "../components/Navbar";
 import ContattaChatModal from "../components/ContattaChatModal";
 
@@ -107,6 +108,7 @@ const [indiceFissato, setIndiceFissato] = useState(0);
   const [richiesteContatto, setRichiesteContatto] = useState({});
   const [contattoInCorso, setContattoInCorso] = useState("");
   const [messaggioDaContattare, setMessaggioDaContattare] = useState(null);
+  const [avvisoNotifiche, setAvvisoNotifiche] = useState("");
 
   const listaRef = useRef(null);
   const messaggiRef = useRef({});
@@ -253,7 +255,7 @@ const [indiceFissato, setIndiceFissato] = useState(0);
     setErrore("");
     staInFondo.current = true;
 
-    const { testo: testoMascherato, contatti } = mascheraContatti(t);
+    const { testo: testoMascherato, contatti, links } = mascheraContatti(t);
     const messaggioRef = doc(collection(db, "chatMessages"));
     const batch = writeBatch(db);
 
@@ -265,6 +267,7 @@ const [indiceFissato, setIndiceFissato] = useState(0);
       senderRole: utente ? profilo?.role || "user" : "user",
       guest: !utente,
       hasContact: contatti.length > 0,
+      hasLink: links.length > 0,
       createdAt: serverTimestamp(),
     });
 
@@ -278,9 +281,27 @@ const [indiceFissato, setIndiceFissato] = useState(0);
       });
     }
 
+    if (links.length > 0) {
+      batch.set(doc(db, "chatLinks", messaggioRef.id), {
+        messageId: messaggioRef.id,
+        authorId: utente ? uid : "",
+        authorIsGuest: !utente,
+        links,
+        createdAt: serverTimestamp(),
+      });
+    }
+
     try {
       await batch.commit();
       setTesto("");
+
+      // Un annuncio scritto da un ospite viene estratto con AI e pubblicato
+      // tra gli annunci; l'invio del messaggio non dipende da questo passaggio.
+      if (!utente) {
+        pubblicaAnnuncioOspiteDaMessaggio(messaggioRef.id).catch((error) => {
+          console.error("Pubblicazione annuncio ospite non riuscita", error);
+        });
+      }
     } catch (error) {
       console.error(error);
       setErrore(
@@ -349,6 +370,45 @@ const [indiceFissato, setIndiceFissato] = useState(0);
     if (stato === "pending" || stato === "rejected") return;
 
     setMessaggioDaContattare(messaggio);
+  };
+
+  const apriLink = async (messaggio) => {
+    if (!utente) {
+      navigate("/", { state: { motivo: "link" } });
+      return;
+    }
+
+    setErrore("");
+    let links = trovaLink(messaggio.text || "");
+
+    try {
+      const snap = await getDoc(doc(db, "chatLinks", messaggio.id));
+      if (snap.exists() && Array.isArray(snap.data().links)) {
+        links = snap.data().links;
+      }
+    } catch (error) {
+      console.error("Link non recuperato:", error);
+    }
+
+    const link = links[0];
+    if (!link) {
+      setErrore("Link non disponibile.");
+      return;
+    }
+
+    const url = /^https?:\/\//i.test(link) ? link : `https://${link}`;
+    window.open(url, "_blank", "noopener,noreferrer");
+  };
+
+  const clicNotifiche = () => {
+    if (!utente) {
+      setAvvisoNotifiche(
+        "Devi essere registrato per attivare le notifiche sulla chat."
+      );
+      return;
+    }
+
+    navigate("/notifiche");
   };
 
   const etichettaContatto = (messaggio) => {
@@ -509,6 +569,23 @@ useEffect(() => {
   return (
     <section className={"chat" + (tastiera ? " chat--tastiera" : "")}>
 
+      <div className="chat__strumenti">
+        {avvisoNotifiche && (
+          <p className="chat__avviso-notifiche" role="status">
+            {avvisoNotifiche}
+          </p>
+        )}
+        <button
+          type="button"
+          className="chat__campanella"
+          onClick={clicNotifiche}
+          aria-label="Notifiche della chat"
+          title="Notifiche della chat"
+        >
+          🔔
+        </button>
+      </div>
+
       {impostazioni.avviso && (
         <p className="chat__avviso">📌 {impostazioni.avviso}</p>
       )}
@@ -554,7 +631,7 @@ useEffect(() => {
         </strong>
 
         <span className="chat-pin__anteprima">
-          {messaggiFissati[indiceFissato].text ||
+          {mascheraLink(messaggiFissati[indiceFissato].text || "") ||
             "Messaggio fissato"}
         </span>
       </span>
@@ -696,6 +773,9 @@ useEffect(() => {
           }
 
           const mio = Boolean(uid) && m.senderId === uid;
+          const testoMessaggio = mascheraLink(m.text || "");
+          const haLink =
+            m.hasLink === true || trovaLink(m.text || "").length > 0;
 
           return (
 <div
@@ -731,7 +811,19 @@ useEffect(() => {
                       )}
                     </span>
                   ))}
-                <span className="msg__testo">{m.text}</span>
+                <span className="msg__testo">{testoMessaggio}</span>
+
+                {haLink && (
+                  <span className="msg__contatto">
+                    <button
+                      type="button"
+                      className="msg__contatta"
+                      onClick={() => apriLink(m)}
+                    >
+                      🔗 Apri Link
+                    </button>
+                  </span>
+                )}
 
                 {m.hasContact && (
                   <span className="msg__contatto">

@@ -49,6 +49,37 @@ export async function estraiAnnuncioDaTesto(testo) {
   return chiamaWorker("/api/estrai", { testo });
 }
 
+// Estrazione AI di un messaggio pubblicato da un ospite in chat.
+export async function estraiAnnuncioOspite(messageId) {
+  let risposta;
+  try {
+    risposta = await fetch(`${WORKER_MAPPA}/api/estrai-ospite`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ messageId }),
+    });
+  } catch (error) {
+    throw new Error("Servizio mappa non raggiungibile. Riprova tra poco.", {
+      cause: error,
+    });
+  }
+
+  let dati;
+  try {
+    dati = await risposta.json();
+  } catch {
+    throw new Error("Risposta non valida dal servizio mappa.");
+  }
+
+  if (!risposta.ok || !dati?.ok) {
+    throw new Error(
+      dati?.error || `Errore del servizio mappa (${risposta.status}).`
+    );
+  }
+
+  return dati;
+}
+
 export async function geocodificaIndirizzo(address, zone = "") {
   return chiamaWorker("/api/geocode", { address, zone });
 }

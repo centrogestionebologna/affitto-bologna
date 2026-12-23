@@ -3,7 +3,9 @@
  *
  * Funzioni riservate agli amministratori di Affitto Bologna:
  * - POST /api/estrai  : estrae i dati di un annuncio da un messaggio in chat
- *                       con Workers AI e geocodifica la via.
+ *                       con Workers AI e geocodifica la via (solo admin).
+ * - POST /api/estrai-ospite : estrae i dati da un messaggio scritto da un
+ *                       ospite in chat (senza accesso) per pubblicarlo.
  * - POST /api/geocode : geocodifica un indirizzo di Bologna con Nominatim.
  *
  * Autenticazione: Firebase ID token dell'utente admin nel header
@@ -147,6 +149,57 @@ async function verificaAdmin(request, env) {
 }
 
 // ---------------------------------------------------------------------------
+// Verifica che il messaggio esista e sia stato scritto da un ospite
+// ---------------------------------------------------------------------------
+async function leggiMessaggioOspite(messageId, env) {
+  if (!/^[A-Za-z0-9_-]{1,64}$/.test(String(messageId || ""))) return null;
+
+  const apiKey = env.FIREBASE_API_KEY || FIREBASE_API_KEY;
+  const url = `https://firestore.googleapis.com/v1/projects/${PROJECT_ID}/databases/(default)/documents:runQuery?key=${apiKey}`;
+  const query = {
+    structuredQuery: {
+      from: [{ collectionId: "chatMessages" }],
+      where: {
+        fieldFilter: {
+          field: { fieldPath: "__name__" },
+          op: "EQUAL",
+          value: {
+            referenceValue: `projects/${PROJECT_ID}/databases/(default)/documents/chatMessages/${messageId}`,
+          },
+        },
+      },
+      limit: 1,
+    },
+  };
+
+  const risposta = await fetch(url, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(query),
+  });
+
+  if (!risposta.ok) {
+    throw new Error(`Firestore ha risposto ${risposta.status}`);
+  }
+
+  const righe = await risposta.json();
+  const documento = Array.isArray(righe)
+    ? righe.find((riga) => riga.document)?.document
+    : null;
+
+  if (!documento) return null;
+
+  const campi = documento.fields || {};
+  const guest = campi.guest?.booleanValue === true;
+  const type = campi.type?.stringValue || "";
+  const text = campi.text?.stringValue || "";
+
+  if (!guest || type !== "user" || !text.trim()) return null;
+
+  return { id: messageId, text };
+}
+
+// ---------------------------------------------------------------------------
 // Geocodifica con Nominatim (OpenStreetMap)
 // ---------------------------------------------------------------------------
 const cacheGeocode = new Map();
@@ -250,6 +303,8 @@ Regole:
 - Converti i prezzi in numeri senza simbolo €. Se c'è "spese escluse" o "bollette escluse", imposta expensesExcluded a true e expensesAmount se indicato.
 - Converti le date in formato AAAA-MM-GG. Se manca l'anno, usa l'anno prossimo plausibile.
 - Non inserire numeri di telefono, email, username o altri contatti personali.
+- Se il messaggio è in inglese o in un'altra lingua, estrai comunque i dati.
+- Se non è indicata una zona tra quelle elencate ma si parla del centro di Bologna, usa "Città Universitaria".
 - Se il messaggio non parla di un annuncio immobiliare, restituisci listingType "" e spiega il motivo in notes.`;
 
 function estraiJson(dalTesto) {
@@ -305,8 +360,9 @@ function normalizzaDraft(dati) {
   if (tipo === "roommateAds" && !roommateType) roommateType = "offro";
 
   const zoneRaw = testoPulito(d.zone, 60);
-  const zone =
+  const zonaTrovata =
     ZONE.find((z) => z.toLowerCase() === zoneRaw.toLowerCase()) || "";
+  const zone = zonaTrovata || (tipo ? "Città Universitaria" : "");
 
   const propertyTypeRaw = testoPulito(d.propertyType, 60);
   const propertyType =
@@ -417,7 +473,7 @@ export default {
     if (url.pathname === "/") {
       return rispostaJson({
         service: "Affitto Bologna — mappa admin",
-        endpoints: ["/health", "/api/geocode", "/api/estrai"],
+        endpoints: ["/health", "/api/geocode", "/api/estrai", "/api/estrai-ospite"],
       });
     }
 
@@ -492,6 +548,40 @@ export default {
         }
 
         return rispostaJson({ ok: true, draft, geocode, modello });
+      } catch (errore) {
+        return rispostaJson(
+          { ok: false, error: `Estrazione AI non riuscita: ${errore.message}` },
+          502
+        );
+      }
+    }
+
+    if (url.pathname === "/api/estrai-ospite" && request.method === "POST") {
+      let body;
+      try {
+        body = await request.json();
+      } catch {
+        return rispostaJson({ ok: false, error: "Richiesta non valida." }, 400);
+      }
+
+      const messageId = String(body?.messageId || "").trim();
+
+      try {
+        const messaggio = await leggiMessaggioOspite(messageId, env);
+        if (!messaggio) {
+          return rispostaJson(
+            { ok: false, error: "Messaggio ospite non trovato." },
+            404
+          );
+        }
+
+        const testo = messaggio.text
+          .replace(/\s+/g, " ")
+          .trim()
+          .slice(0, 3000);
+
+        const { draft, modello } = await estraiConAI(env, testo);
+        return rispostaJson({ ok: true, draft, modello });
       } catch (errore) {
         return rispostaJson(
           { ok: false, error: `Estrazione AI non riuscita: ${errore.message}` },

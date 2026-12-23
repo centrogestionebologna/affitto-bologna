@@ -8,7 +8,8 @@ import {
 } from "firebase/firestore";
 
 import { db } from "../firebase";
-import { generaPublicId } from "../utils/helpers";
+import { PROPERTIES, ROOMMATES, generaPublicId } from "../utils/helpers";
+import { estraiAnnuncioOspite } from "./mappa";
 
 // Un annuncio pubblicato come ospite si può eliminare per 10 minuti.
 export const DURATA_ELIMINAZIONE_MS = 10 * 60 * 1000;
@@ -115,4 +116,61 @@ export async function eliminaAnnuncioOspite(record) {
 
 export function dimenticaAnnuncioOspite(id) {
   scriviAnnunciOspite(leggiAnnunciOspite().filter((x) => x.id !== id));
+}
+
+// Estrae con AI i dati di un annuncio da un messaggio scritto da un ospite
+// in chat e lo pubblica tra gli annunci.
+export async function pubblicaAnnuncioOspiteDaMessaggio(messageId) {
+  const risultato = await estraiAnnuncioOspite(messageId);
+  const d = risultato?.draft || {};
+
+  if (d.listingType !== PROPERTIES && d.listingType !== ROOMMATES) {
+    return null;
+  }
+
+  const prezzo = Number(d.monthlyPrice);
+  if (!(prezzo > 0)) return null;
+
+  const tipo = d.listingType;
+  const cerco = tipo === ROOMMATES && d.roommateType === "cerco";
+  const oggi = new Date().toISOString().slice(0, 10);
+  const propertyType = d.propertyType || "Camera singola";
+
+  const dati = {
+    title: (d.title || "Annuncio da chat").slice(0, 100),
+    description: (d.description || "Annuncio pubblicato in chat.").slice(0, 2000),
+    monthlyPrice: prezzo,
+    expensesExcluded: cerco ? false : d.expensesExcluded === true,
+    expensesAmount:
+      !cerco && d.expensesExcluded ? Number(d.expensesAmount || 0) : 0,
+    deposit: cerco ? 0 : Number(d.deposit || 0),
+    availableFrom: /^\d{4}-\d{2}-\d{2}$/.test(d.availableFrom || "")
+      ? d.availableFrom
+      : oggi,
+    zone: d.zone || "Città Universitaria",
+    subzone: (d.subzone || "").slice(0, 120),
+    propertyType,
+    genderPreference: d.genderPreference || "Indifferente",
+    occupationPreference: d.occupationPreference || "Studenti e lavoratori",
+    durationPreference: d.durationPreference || "Indifferente",
+    petsAllowed: d.petsAllowed === true,
+    smokersAllowed: d.smokersAllowed === true,
+    photos: [],
+  };
+
+  if (tipo === ROOMMATES) {
+    dati.roommateType = cerco ? "cerco" : "offro";
+    if (cerco) {
+      dati.propertyTypes = [propertyType];
+      dati.selfInfo = {
+        gender: "",
+        occupation: "",
+        smoker: false,
+        pets: false,
+      };
+      dati.hiddenFields = ["gender", "occupation", "smoker", "pets"];
+    }
+  }
+
+  return creaAnnuncioOspite(tipo, dati);
 }

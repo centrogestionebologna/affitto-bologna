@@ -2430,6 +2430,43 @@ button.menu-navigazione__voce {
   background: rgba(255, 255, 255, 0.12);
 }
 
+.chat__strumenti {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--bordo);
+  background: #fff;
+}
+
+.chat__campanella {
+  width: 34px;
+  height: 34px;
+  border: 1px solid var(--bordo);
+  border-radius: 999px;
+  background: var(--carta);
+  font-size: 1rem;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.chat__campanella:hover {
+  background: var(--primario-chiaro);
+}
+
+.chat__avviso-notifiche {
+  flex: 1;
+  margin: 0;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: var(--primario-chiaro);
+  color: var(--primario-scuro);
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+
 .chat__ospite {
   display: flex;
   flex-wrap: wrap;

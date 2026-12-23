@@ -61,11 +61,11 @@ function CercaCasa() {
     <PageContainer>
       <h1 className="titolo-pagina">🔍 Cerca Casa</h1>
 
-      <Filtri filtri={filtri} setFiltri={setFiltri} />
-
-      {!caricamento && !errore && risultati.length > 0 && (
+      {!caricamento && !errore && (
         <MappaAnnunci annunci={risultati} tipo={PROPERTIES} />
       )}
+
+      <Filtri filtri={filtri} setFiltri={setFiltri} />
 
       {caricamento ? (
         <p className="caricamento">Caricamento annunci...</p>

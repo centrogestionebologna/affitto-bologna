@@ -51,9 +51,11 @@ function MappaAnnunci({ annunci = [], tipo }) {
     gruppoRef.current = gruppo;
 
     const timer = window.setTimeout(() => mappa.invalidateSize(), 150);
+    const timer2 = window.setTimeout(() => mappa.invalidateSize(), 600);
 
     return () => {
       window.clearTimeout(timer);
+      window.clearTimeout(timer2);
       mappa.remove();
       mappaRef.current = null;
       gruppoRef.current = null;
@@ -129,6 +131,9 @@ function MappaAnnunci({ annunci = [], tipo }) {
         solo agli amministratori.
       </p>
       <div className="mappa-pubblica__canvas" ref={divRef} />
+      {annunci.length === 0 && (
+        <p className="tenue">Nessun annuncio da mostrare sulla mappa.</p>
+      )}
     </div>
   );
 }

@@ -43,9 +43,12 @@ function Login() {
       const result = await signInWithPopup(auth, new GoogleAuthProvider());
       await preparaProfilo(result.user);
 
-      // Se l'accesso è partito da un CONTATTA in chat, torna alla chat:
-      // l'utente potrà inviare la richiesta di contatto da lì.
-      if (location.state?.motivo === "contatto") {
+      // Se l'accesso è partito da un CONTATTA o da un link in chat,
+      // torna alla chat per completare l'azione.
+      if (
+        location.state?.motivo === "contatto" ||
+        location.state?.motivo === "link"
+      ) {
         navigate("/chat", { replace: true });
       }
     } catch (error) {
@@ -67,7 +70,9 @@ function Login() {
       nota={
         location.state?.motivo === "contatto"
           ? "Per contattare questo utente devi accedere o registrarti."
-          : ""
+          : location.state?.motivo === "link"
+            ? "Per aprire il link devi accedere o registrarti."
+            : ""
       }
     />
   );

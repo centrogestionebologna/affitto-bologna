@@ -300,6 +300,39 @@ service cloud.firestore {
         && (isAdmin() || resource.data.authorId == request.auth.uid);
     }
 
+    // Link nascosti nei messaggi: visibili solo agli utenti registrati.
+    match /chatLinks/{messageId} {
+      allow get: if signed();
+      allow list: if isAdmin();
+      allow create: if (
+        (
+          request.auth == null
+          && request.resource.data.authorId == ''
+          && request.resource.data.authorIsGuest == true
+          && request.resource.data.messageId == messageId
+          && request.resource.data.links is list
+          && request.resource.data.links.size() > 0
+          && request.resource.data.links.size() <= 5
+          && getAfter(/databases/$(database)/documents/chatMessages/$(messageId)).data.senderId == ''
+          && getAfter(/databases/$(database)/documents/chatMessages/$(messageId)).data.hasLink == true
+        )
+        || (
+          signed()
+          && request.resource.data.authorId == request.auth.uid
+          && request.resource.data.authorIsGuest == false
+          && request.resource.data.messageId == messageId
+          && request.resource.data.links is list
+          && request.resource.data.links.size() > 0
+          && request.resource.data.links.size() <= 5
+          && getAfter(/databases/$(database)/documents/chatMessages/$(messageId)).data.senderId == request.auth.uid
+          && getAfter(/databases/$(database)/documents/chatMessages/$(messageId)).data.hasLink == true
+        )
+      );
+
+      allow delete: if signed()
+        && (isAdmin() || resource.data.authorId == request.auth.uid);
+    }
+
     // Messaggi fissati: anteprima pubblica limitata a 5, gestione solo admin
     match /chatPins/{pinId} {
       allow get: if signed();

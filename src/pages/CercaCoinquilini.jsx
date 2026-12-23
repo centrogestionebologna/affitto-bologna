@@ -67,15 +67,15 @@ function CercaCoinquilini() {
         </button>
       </div>
 
+      {!caricamento && !errore && (
+        <MappaAnnunci annunci={risultati} tipo={ROOMMATES} />
+      )}
+
       <Filtri
         filtri={filtri}
         setFiltri={setFiltri}
         mostraDeposito={tab === "offro"}
       />
-
-      {!caricamento && !errore && risultati.length > 0 && (
-        <MappaAnnunci annunci={risultati} tipo={ROOMMATES} />
-      )}
 
       {caricamento ? (
         <p className="caricamento">Caricamento annunci...</p>
