@@ -5,6 +5,7 @@ import { nomePubblico } from "../utils/helpers";
 import { auth, db } from "../firebase";
 import PageContainer from "../components/PageContainer";
 import Recensioni from "../components/Recensioni.jsx";
+import { tornaIndietro } from "../utils/navigazione";
 
 function ProfiloPubblico() {
   const { id } = useParams();
@@ -47,7 +48,11 @@ function ProfiloPubblico() {
 
   return (
     <PageContainer>
-      <button type="button" className="btn btn--sec btn--piccolo" onClick={() => navigate(-1)}>
+      <button
+        type="button"
+        className="btn btn--sec btn--piccolo"
+        onClick={() => tornaIndietro(navigate, "/")}
+      >
         ← Indietro
       </button>
 

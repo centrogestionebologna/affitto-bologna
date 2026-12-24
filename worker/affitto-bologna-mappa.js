@@ -288,6 +288,71 @@ async function geocodifica(indirizzo, zona = "") {
   return risultato;
 }
 
+// Posizione pubblica di una via con numero civico: usa Nominatim e salva il
+// risultato in una cache Firestore (leggibile e scrivibile solo dal Worker).
+const cachePosizioniCiviche = new Map();
+
+async function chiavePosizione(testo) {
+  const hash = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(`civico|${testo}`)
+  );
+  return [...new Uint8Array(hash)]
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("")
+    .slice(0, 32);
+}
+
+async function posizioneCivico(env, indirizzo) {
+  const pulito = String(indirizzo || "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 200);
+  if (!pulito) return null;
+
+  const chiave = await chiavePosizione(pulito.toLowerCase());
+  if (cachePosizioniCiviche.has(chiave)) {
+    return cachePosizioniCiviche.get(chiave);
+  }
+
+  const percorso = `streetPositions/${chiave}`;
+  try {
+    const salvato = await fsLeggiDocumento(env, percorso);
+    const latSalvata = Number(salvato?.lat);
+    const lngSalvata = Number(salvato?.lng);
+    if (
+      salvato &&
+      Number.isFinite(latSalvata) &&
+      Number.isFinite(lngSalvata)
+    ) {
+      const posizione = { lat: latSalvata, lng: lngSalvata };
+      if (cachePosizioniCiviche.size >= 500) cachePosizioniCiviche.clear();
+      cachePosizioniCiviche.set(chiave, posizione);
+      return posizione;
+    }
+  } catch (errore) {
+    console.warn("Cache posizione non leggibile:", errore.message);
+  }
+
+  const geo = await geocodifica(pulito, "");
+  if (!geo) return null;
+  const posizione = { lat: geo.lat, lng: geo.lng };
+  if (cachePosizioniCiviche.size >= 500) cachePosizioniCiviche.clear();
+  cachePosizioniCiviche.set(chiave, posizione);
+
+  try {
+    await fsSalvaDocumento(env, percorso, {
+      lat: posizione.lat,
+      lng: posizione.lng,
+      aggiornatoAt: new Date(),
+    });
+  } catch (errore) {
+    console.warn("Cache posizione non salvata:", errore.message);
+  }
+
+  return posizione;
+}
+
 // ---------------------------------------------------------------------------
 // Estrazione dati annuncio con Workers AI
 // ---------------------------------------------------------------------------
@@ -723,6 +788,22 @@ async function fsSalvaDocumento(env, path, dati) {
     const testo = await risposta.text();
     throw new Error(`Firestore scrittura non riuscita (${risposta.status}): ${testo.slice(0, 200)}`);
   }
+}
+
+async function fsLeggiDocumento(env, path) {
+  const token = await tokenFirestore(env);
+  const risposta = await fetch(`${FIRESTORE_BASE}/${path}`, {
+    headers: { authorization: `Bearer ${token}` },
+  });
+
+  if (risposta.status === 404) return null;
+  if (!risposta.ok) {
+    const testo = await risposta.text();
+    throw new Error(`Firestore lettura non riuscita (${risposta.status}): ${testo.slice(0, 200)}`);
+  }
+
+  const documento = await risposta.json();
+  return fromFields(documento.fields || {});
 }
 
 // ---------------------------------------------------------------------------
@@ -1845,11 +1926,50 @@ export default {
         endpoints: [
           "/health",
           "/api/geocode",
+          "/api/posizione-civico",
           "/api/estrai",
           "/api/estrai-ospite",
           "/api/excel/importa",
         ],
       });
+    }
+
+    // Posizione pubblica di una via con civico per la mappa degli annunci.
+    if (url.pathname === "/api/posizione-civico" && request.method === "POST") {
+      let body;
+      try {
+        body = await request.json();
+      } catch {
+        return rispostaJson({ ok: false, error: "Richiesta non valida." }, 400);
+      }
+
+      const indirizzo = String(body?.indirizzo || "")
+        .replace(/\s+/g, " ")
+        .trim()
+        .slice(0, 200);
+
+      if (!indirizzo) {
+        return rispostaJson({ ok: false, error: "Inserisci una via." }, 400);
+      }
+      if (!/(?:via|viale|piazza|piazzale|strada|vicolo|largo|rotonda|circonvallazione|borgo)\b/i.test(indirizzo)) {
+        return rispostaJson({ ok: false, error: "Via non valida." }, 400);
+      }
+
+      try {
+        const posizione = await posizioneCivico(env, indirizzo);
+        if (!posizione) {
+          return rispostaJson(
+            { ok: false, error: "Via non trovata a Bologna." },
+            404
+          );
+        }
+        return rispostaJson({ ok: true, ...posizione });
+      } catch (errore) {
+        return rispostaJson(
+          { ok: false, error: `Geocodifica non riuscita: ${errore.message}` },
+          502
+        );
+      }
     }
 
     if (url.pathname === "/api/geocode" && request.method === "POST") {

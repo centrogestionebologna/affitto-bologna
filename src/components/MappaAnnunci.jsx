@@ -1,13 +1,15 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 
+import { posizioneCivico } from "../services/mappa";
 import {
   ROOMMATES,
   ZONE_MAPPA,
   percorsoDettaglio,
   totaleMensile,
 } from "../utils/helpers";
+import { posizioneVia, viaAnnuncio } from "../utils/vieBologna";
 import POLIGONI_ZONE from "../utils/zonePoligoni.json";
 
 const BOLOGNA = [44.4949, 11.3426];
@@ -114,6 +116,71 @@ const LIMITI_IMMAGINE_ZONE = L.latLngBounds(
   [LIMITI_ZONE.ne[0], LIMITI_ZONE.ne[1]]
 );
 
+const ZONE_VECCHIE = {
+  "Centro storico": "Malpighi",
+  "Città Universitaria": "Irnerio",
+  Bolognina: "Bolognina",
+  "San Donato": "San Donato Vecchio",
+  Massarenti: "Cirenaica - Massarenti - Scandellara",
+  Murri: "Murri",
+  Saragozza: "Saragozza - San Luca",
+  "San Mamolo": "Osservanza - Paderno",
+  "Santa Viola": "Santa Viola",
+};
+
+function zonaUfficiale(zona) {
+  if (ZONA_PER_NOME[zona]) return zona;
+  return ZONE_VECCHIE[zona] || "";
+}
+
+// Cache in memoria delle posizioni con civico già richieste al Worker.
+const CACHE_POSIZIONI_CIVICHE = new Map();
+
+// Calcola il punto di ogni annuncio: via (a metà strada), civico se
+// disponibile, oppure centro della zona come ripiego.
+function calcolaPosizioni(annunci, posizioniCiviche = {}) {
+  return annunci.map((annuncio) => {
+    const datiVia = viaAnnuncio(annuncio);
+    let lat = null;
+    let lng = null;
+    let tipo = "";
+    let via = datiVia.via || "";
+
+    if (datiVia.indirizzo && posizioniCiviche[datiVia.indirizzo]) {
+      const pos = posizioniCiviche[datiVia.indirizzo];
+      lat = pos.lat;
+      lng = pos.lng;
+      tipo = "civico";
+    }
+    if (lat === null && datiVia.via) {
+      const punto = posizioneVia(datiVia.via);
+      if (punto) {
+        lat = punto.lat;
+        lng = punto.lng;
+        tipo = "via";
+      }
+    }
+    if (lat === null) {
+      via = "";
+      const zona = zonaUfficiale(annuncio.zone);
+      const centro = ZONA_PER_NOME[zona]?.centro;
+      if (centro) {
+        lat = centro[0];
+        lng = centro[1];
+        tipo = "zona";
+      }
+    }
+    if (lat === null) return { annuncio, posizione: null };
+
+    const zonaPoligono = zonaDaPunto(lat, lng);
+    const zona = zonaPoligono?.nome || zonaUfficiale(annuncio.zone) || "";
+    return {
+      annuncio,
+      posizione: { lat, lng, tipo, via, zona },
+    };
+  });
+}
+
 function prezzoAnnuncio(a, tipo) {
   if (tipo === ROOMMATES && a.roommateType === "cerco") {
     return `Budget € ${a.monthlyPrice || 0}/mese`;
@@ -128,18 +195,86 @@ function MappaAnnunci({ annunci = [], tipo, singolo = false }) {
   const zonaAttivaRef = useRef(null);
   const evidenziaRef = useRef(null);
   const timerTapRef = useRef(null);
-  const [zonaIniziale] = useState(() =>
-    singolo ? ZONE.find((z) => z.nome === annunci[0]?.zone) || null : null
-  );
+  const [vistaSingola] = useState(() => {
+    if (!singolo || !annunci[0]) return null;
+    const pos = calcolaPosizioni([annunci[0]], {})[0]?.posizione;
+    if (!pos) return null;
+    if (pos.tipo === "via" || pos.tipo === "civico") {
+      return { tipo: "punto", lat: pos.lat, lng: pos.lng };
+    }
+    const zona = ZONE.find((z) => z.nome === pos.zona);
+    return zona
+      ? { tipo: "zona", bbox: zona.bbox }
+      : { tipo: "punto", lat: pos.lat, lng: pos.lng };
+  });
   const [senzaAperto, setSenzaAperto] = useState(false);
+  const [posizioniCiviche, setPosizioniCiviche] = useState(() =>
+    Object.fromEntries(CACHE_POSIZIONI_CIVICHE)
+  );
 
-  // Annunci senza una posizione valida tra le zone della mappa.
-  const senzaPosizione = annunci.filter((a) => !ZONA_PER_NOME[a.zone]);
+  const indirizziCivici = useMemo(() => {
+    const indirizzi = new Set();
+    annunci.forEach((a) => {
+      const dati = viaAnnuncio(a);
+      if (dati.indirizzo) indirizzi.add(dati.indirizzo);
+    });
+    return [...indirizzi];
+  }, [annunci]);
+
+  useEffect(() => {
+    if (indirizziCivici.length === 0) return undefined;
+
+    let attivo = true;
+    (async () => {
+      for (const indirizzo of indirizziCivici) {
+        if (!attivo) return;
+        if (posizioniCiviche[indirizzo]) continue;
+
+        const inCache = CACHE_POSIZIONI_CIVICHE.get(indirizzo);
+        if (inCache) {
+          setPosizioniCiviche((precedenti) => ({
+            ...precedenti,
+            [indirizzo]: inCache,
+          }));
+          continue;
+        }
+
+        try {
+          const pos = await posizioneCivico(indirizzo);
+          if (!attivo) return;
+          if (Number.isFinite(pos.lat) && Number.isFinite(pos.lng)) {
+            CACHE_POSIZIONI_CIVICHE.set(indirizzo, pos);
+            setPosizioniCiviche((precedenti) => ({
+              ...precedenti,
+              [indirizzo]: pos,
+            }));
+          }
+        } catch (errore) {
+          console.warn("Posizione civico non trovata:", errore.message);
+        }
+      }
+    })();
+
+    return () => {
+      attivo = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [indirizziCivici]);
+
+  const posizionate = useMemo(
+    () => calcolaPosizioni(annunci, posizioniCiviche),
+    [annunci, posizioniCiviche]
+  );
+
+  // Annunci senza una posizione valida (né via né zona).
+  const senzaPosizione = posizionate
+    .filter((voce) => !voce.posizione)
+    .map((voce) => voce.annuncio);
 
   const conteggi = {};
-  annunci.forEach((a) => {
-    if (ZONA_PER_NOME[a.zone]) {
-      conteggi[a.zone] = (conteggi[a.zone] || 0) + 1;
+  posizionate.forEach(({ posizione }) => {
+    if (posizione?.zona) {
+      conteggi[posizione.zona] = (conteggi[posizione.zona] || 0) + 1;
     }
   });
 
@@ -259,12 +394,16 @@ function MappaAnnunci({ annunci = [], tipo, singolo = false }) {
 
     const adatta = () => {
       mappa.invalidateSize();
-      if (zonaIniziale) {
-        const [minLat, maxLat, minLng, maxLng] = zonaIniziale.bbox;
+      if (vistaSingola?.tipo === "zona") {
+        const [minLat, maxLat, minLng, maxLng] = vistaSingola.bbox;
         mappa.fitBounds(
           L.latLngBounds([minLat, minLng], [maxLat, maxLng]),
           { padding: [16, 16], maxZoom: 14 }
         );
+        return;
+      }
+      if (vistaSingola?.tipo === "punto") {
+        mappa.setView([vistaSingola.lat, vistaSingola.lng], 16);
         return;
       }
       mappa.fitBounds(LIMITI_MAPPA, { padding: [2, 2], maxZoom: 13 });
@@ -285,7 +424,7 @@ function MappaAnnunci({ annunci = [], tipo, singolo = false }) {
       mappaRef.current = null;
       gruppoRef.current = null;
     };
-  }, [zonaIniziale]);
+  }, [vistaSingola]);
 
   useEffect(() => {
     const gruppo = gruppoRef.current;
@@ -293,23 +432,24 @@ function MappaAnnunci({ annunci = [], tipo, singolo = false }) {
 
     gruppo.clearLayers();
 
-    const perZona = {};
-    annunci.forEach((a) => {
-      if (ZONA_PER_NOME[a.zone]) {
-        if (!perZona[a.zone]) perZona[a.zone] = [];
-        perZona[a.zone].push(a);
-      }
+    // Raggruppa i pin che cadono nello stesso punto (stessa via o stessa
+    // zona): vengono accostati orizzontalmente invece di sovrapporsi.
+    const perPunto = new Map();
+    posizionate.forEach(({ annuncio: a, posizione }) => {
+      if (!posizione) return;
+      const chiave = `${posizione.lat.toFixed(5)},${posizione.lng.toFixed(5)}`;
+      if (!perPunto.has(chiave)) perPunto.set(chiave, []);
+      perPunto.get(chiave).push({ a, posizione });
     });
 
-    Object.entries(perZona).forEach(([zona, lista]) => {
-      const [latBase, lngBase] = ZONA_PER_NOME[zona].centro;
-
-      lista.forEach((a, i) => {
-        // Distribuisce i pin della stessa zona a spirale per non sovrapporli.
-        const angolo = i * 2.399963;
-        const raggio = 0.0011 * Math.sqrt(i);
-        const lat = latBase + Math.sin(angolo) * raggio;
-        const lng = lngBase + Math.cos(angolo) * raggio * 1.35;
+    perPunto.forEach((lista) => {
+      const totale = lista.length;
+      lista.forEach(({ a, posizione }, i) => {
+        const riga = Math.floor(i / 5);
+        const colonna = i % 5;
+        const inRiga = Math.min(5, totale - riga * 5);
+        const offsetX = (colonna - (inRiga - 1) / 2) * 30;
+        const offsetY = -riga * 30;
 
         const icona = L.divIcon({
           className: "mappa-pin-wrap",
@@ -317,7 +457,7 @@ function MappaAnnunci({ annunci = [], tipo, singolo = false }) {
             tipo === ROOMMATES ? "mappa-pin--coinq" : "mappa-pin--casa"
           }">${tipo === ROOMMATES ? "👥" : "🏠"}</span>`,
           iconSize: [36, 36],
-          iconAnchor: [18, 18],
+          iconAnchor: [18 - offsetX, 18 - offsetY],
           popupAnchor: [0, -18],
         });
 
@@ -331,12 +471,11 @@ function MappaAnnunci({ annunci = [], tipo, singolo = false }) {
         prezzo.textContent = prezzoAnnuncio(a, tipo);
 
         const zonaTesto = document.createElement("span");
-        zonaTesto.textContent = `📍 ${a.zone}`;
+        const luogo = posizione.via || a.zone || a.subzone || "Bologna";
+        zonaTesto.textContent = `📍 ${luogo}`;
 
         const link = document.createElement("a");
         link.href = percorsoDettaglio(tipo, a.id);
-        link.target = "_blank";
-        link.rel = "noreferrer";
         link.textContent = "Apri annuncio";
 
         if (singolo) {
@@ -345,10 +484,12 @@ function MappaAnnunci({ annunci = [], tipo, singolo = false }) {
           popup.append(titolo, prezzo, zonaTesto, link);
         }
 
-        L.marker([lat, lng], { icon: icona }).bindPopup(popup).addTo(gruppo);
+        L.marker([posizione.lat, posizione.lng], { icon: icona })
+          .bindPopup(popup)
+          .addTo(gruppo);
       });
     });
-  }, [annunci, tipo, singolo]);
+  }, [posizionate, tipo, singolo]);
 
   return (
     <div className="mappa-pubblica">
@@ -357,8 +498,8 @@ function MappaAnnunci({ annunci = [], tipo, singolo = false }) {
       </h2>
       <p className="tenue">
         {singolo
-          ? "Posizione approssimativa per zona."
-          : "Posizioni approssimative per zona."}{" "}
+          ? "Posizione sulla via o sulla zona dell'annuncio."
+          : "Posizioni sulle vie o sulle zone degli annunci."}{" "}
         L&apos;indirizzo esatto è visibile solo agli amministratori.
       </p>
       <div className="mappa-pubblica__canvas-wrap">
@@ -385,11 +526,7 @@ function MappaAnnunci({ annunci = [], tipo, singolo = false }) {
                 <ul className="mappa-pubblica__senza-lista">
                   {senzaPosizione.map((a) => (
                     <li key={a.id}>
-                      <a
-                        href={percorsoDettaglio(tipo, a.id)}
-                        target="_blank"
-                        rel="noreferrer"
-                      >
+                      <a href={percorsoDettaglio(tipo, a.id)}>
                         <strong>{a.title || "Annuncio"}</strong>
                         <span>{prezzoAnnuncio(a, tipo)}</span>
                         <span>

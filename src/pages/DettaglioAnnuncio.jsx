@@ -12,6 +12,7 @@ import Recensioni, { ValutazioneSintetica } from "../components/Recensioni";
 import MappaAnnunci from "../components/MappaAnnunci";
 import useFavorites from "../hooks/useFavorites";
 import { PROPERTIES } from "../utils/helpers";
+import { tornaIndietro } from "../utils/navigazione";
 
 // tipo: "properties" | "roommateAds"
 function DettaglioAnnuncio({ tipo = PROPERTIES }) {
@@ -25,6 +26,7 @@ function DettaglioAnnuncio({ tipo = PROPERTIES }) {
   const [caricatiPer, setCaricatiPer] = useState(null);
   const [errore, setErrore] = useState("");
   const caricamento = caricatiPer !== id;
+  const paginaIndietro = tipo === PROPERTIES ? "/casa" : "/coinquilini";
 
   useEffect(() => {
     let attivo = true;
@@ -85,7 +87,11 @@ function DettaglioAnnuncio({ tipo = PROPERTIES }) {
   if (errore || !annuncio) {
     return (
       <PageContainer>
-        <button type="button" className="btn btn--sec" onClick={() => navigate(-1)}>
+        <button
+          type="button"
+          className="btn btn--sec"
+          onClick={() => tornaIndietro(navigate, paginaIndietro)}
+        >
           ← Indietro
         </button>
         <div className="vuoto">
@@ -102,7 +108,11 @@ function DettaglioAnnuncio({ tipo = PROPERTIES }) {
 
   return (
     <PageContainer>
-      <button type="button" className="btn btn--sec btn--piccolo" onClick={() => navigate(-1)}>
+      <button
+        type="button"
+        className="btn btn--sec btn--piccolo"
+        onClick={() => tornaIndietro(navigate, paginaIndietro)}
+      >
         ← Indietro
       </button>
 

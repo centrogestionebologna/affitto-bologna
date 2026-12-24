@@ -84,6 +84,35 @@ export async function geocodificaIndirizzo(address, zone = "") {
   return chiamaWorker("/api/geocode", { address, zone });
 }
 
+// Posizione pubblica di una via con civico (usata dalla mappa annunci).
+export async function posizioneCivico(indirizzo) {
+  let risposta;
+  try {
+    risposta = await fetch(`${WORKER_MAPPA}/api/posizione-civico`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ indirizzo }),
+    });
+  } catch (error) {
+    throw new Error("Servizio mappa non raggiungibile.", { cause: error });
+  }
+
+  let dati;
+  try {
+    dati = await risposta.json();
+  } catch {
+    throw new Error("Risposta non valida dal servizio mappa.");
+  }
+
+  if (!risposta.ok || !dati?.ok) {
+    throw new Error(
+      dati?.error || `Errore del servizio mappa (${risposta.status}).`
+    );
+  }
+
+  return { lat: Number(dati.lat), lng: Number(dati.lng) };
+}
+
 // Controllo manuale del foglio Excel (di solito parte da solo alle 7).
 export async function importaAnnunciExcel() {
   return chiamaWorker("/api/excel/importa", {});
