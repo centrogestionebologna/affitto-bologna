@@ -1196,7 +1196,7 @@ async function estraiTestoAI(env, systemPrompt, userContent, opzioni = {}) {
   }
 
   const impostazioni = await caricaImpostazioniAI(env);
-  const gemini = configProviderAI(impostazioni, "gemini", "gemini-1.5-flash");
+  const gemini = configProviderAI(impostazioni, "gemini", "gemini-3.1-flash-lite");
   if (gemini.abilitato && gemini.apiKey) {
     try {
       const testo = await chiamaGemini(
@@ -1212,7 +1212,7 @@ async function estraiTestoAI(env, systemPrompt, userContent, opzioni = {}) {
     }
   }
 
-  const groq = configProviderAI(impostazioni, "groq", "llama-3.3-70b-versatile");
+  const groq = configProviderAI(impostazioni, "groq", "openai/gpt-oss-120b");
   if (groq.abilitato && groq.apiKey) {
     try {
       const testo = await chiamaGroq(groq, systemPrompt, userContent, opzioni);
@@ -3168,7 +3168,7 @@ export default {
           const config = {
             abilitato: true,
             apiKey,
-            modello: modelloRichiesto || "gemini-1.5-flash",
+            modello: modelloRichiesto || "gemini-3.1-flash-lite",
           };
           testo = await chiamaGemini(config, systemPrompt, userContent, {
             maxTokens: 100,
@@ -3178,7 +3178,7 @@ export default {
           const config = {
             abilitato: true,
             apiKey,
-            modello: modelloRichiesto || "llama-3.3-70b-versatile",
+            modello: modelloRichiesto || "openai/gpt-oss-120b",
           };
           testo = await chiamaGroq(config, systemPrompt, userContent, {
             maxTokens: 100,

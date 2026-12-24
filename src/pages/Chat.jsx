@@ -760,7 +760,7 @@ useEffect(() => {
                 <button
                   type="button"
                   className="chat__annuncio"
-                  onClick={() => navigate(percorsoDettaglio(m.listingType, m.listingId))}
+                  onClick={() => window.open(percorsoDettaglio(m.listingType, m.listingId), "_blank", "noopener,noreferrer")}
                 >
                   <span className="chat__annuncio-tag">
                     {m.listingType === ROOMMATES ? "👥" : "🏠"}{" "}

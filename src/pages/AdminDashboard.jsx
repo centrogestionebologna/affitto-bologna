@@ -321,8 +321,8 @@ function AIAdmin() {
 
   const [config, setConfig] = useState({
     autoFallback: true,
-    gemini: { enabled: false, apiKey: "", model: "gemini-1.5-flash" },
-    groq: { enabled: false, apiKey: "", model: "llama-3.3-70b-versatile" },
+    gemini: { enabled: false, apiKey: "", model: "gemini-3.1-flash-lite" },
+    groq: { enabled: false, apiKey: "", model: "openai/gpt-oss-120b" },
   });
   const [caricamento, setCaricamento] = useState(true);
   const [salvataggio, setSalvataggio] = useState(false);
@@ -474,9 +474,9 @@ function AIAdmin() {
               value={config.gemini.model}
               onChange={(e) => aggiorna("gemini", "model", e.target.value)}
             >
-              <option value="gemini-1.5-flash">gemini-1.5-flash</option>
-              <option value="gemini-1.5-pro">gemini-1.5-pro</option>
-              <option value="gemini-2.0-flash">gemini-2.0-flash</option>
+              <option value="gemini-3.1-flash-lite">gemini-3.1-flash-lite</option>
+              <option value="gemini-3.1-flash-lite-preview">gemini-3.1-flash-lite-preview</option>
+              <option value="gemini-2.5-flash">gemini-2.5-flash</option>
             </select>
           </div>
           <div className="form-azioni">
@@ -519,9 +519,9 @@ function AIAdmin() {
               value={config.groq.model}
               onChange={(e) => aggiorna("groq", "model", e.target.value)}
             >
-              <option value="llama-3.3-70b-versatile">llama-3.3-70b-versatile</option>
-              <option value="llama-3.1-8b-instant">llama-3.1-8b-instant</option>
-              <option value="mixtral-8x7b-32768">mixtral-8x7b-32768</option>
+              <option value="openai/gpt-oss-120b">openai/gpt-oss-120b</option>
+              <option value="openai/gpt-oss-20b">openai/gpt-oss-20b</option>
+              <option value="qwen/qwen3.8-27b">qwen/qwen3.8-27b</option>
             </select>
           </div>
           <div className="form-azioni">

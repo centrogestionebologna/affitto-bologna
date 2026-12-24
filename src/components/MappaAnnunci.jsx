@@ -483,6 +483,8 @@ function MappaAnnunci({ annunci = [], tipo, singolo = false }) {
 
         const link = document.createElement("a");
         link.href = percorsoDettaglio(tipo, a.id);
+        link.target = "_blank";
+        link.rel = "noopener noreferrer";
         link.textContent = "Apri annuncio";
 
         if (singolo) {

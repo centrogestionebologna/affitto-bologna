@@ -1,4 +1,4 @@
-import { useNavigate } from "react-router-dom";
+import { useState } from "react";
 
 import {
   PROPERTIES,
@@ -173,11 +173,12 @@ export function ListingInfo({ a, tipo, anteprima = false }) {
 
 // children = pulsanti azione. Il click sulla card apre il dettaglio.
 function ListingCard({ annuncio: a, tipo, compatta = false, children }) {
-  const navigate = useNavigate();
-  const apri = () => navigate(percorsoDettaglio(tipo, a.id));
+  const [aperto, setAperto] = useState(false);
+  const apri = () => setAperto(true);
   const foto = a.photos?.[0];
 
   return (
+    <>
     <article
       className={"card" + (compatta ? " card--compatta" : "")}
       onClick={apri}
@@ -210,6 +211,35 @@ function ListingCard({ annuncio: a, tipo, compatta = false, children }) {
         </div>
       )}
     </article>
+
+    {aperto && (
+      <div
+        className="annuncio-popup"
+        role="dialog"
+        aria-modal="true"
+        onClick={() => setAperto(false)}
+      >
+        <div
+          className="annuncio-popup__contenuto"
+          onClick={(e) => e.stopPropagation()}
+        >
+          <button
+            type="button"
+            className="annuncio-popup__chiudi"
+            onClick={() => setAperto(false)}
+            aria-label="Chiudi"
+          >
+            ✕
+          </button>
+          <iframe
+            title={a.title || "Annuncio"}
+            src={percorsoDettaglio(tipo, a.id)}
+            className="annuncio-popup__iframe"
+          />
+        </div>
+      </div>
+    )}
+    </>
   );
 }
 
