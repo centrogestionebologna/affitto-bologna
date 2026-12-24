@@ -2777,7 +2777,7 @@ button.menu-navigazione__voce {
 .mappa-pubblica__legenda {
   display: flex;
   flex-wrap: wrap;
-  gap: 5px 12px;
+  gap: 4px 10px;
   margin: 8px 0 0;
   padding: 0;
   list-style: none;
@@ -2786,9 +2786,10 @@ button.menu-navigazione__voce {
 .mappa-pubblica__legenda li {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
   color: var(--inchiostro);
-  font-size: 0.76rem;
+  font-size: 0.72rem;
+  line-height: 1.25;
 }
 
 .mappa-pubblica__legenda li.is-vuota {
@@ -2807,12 +2808,9 @@ button.menu-navigazione__voce {
   font-weight: 700;
 }
 
-.mappa-zona {
-  cursor: pointer;
-}
-
-.mappa-zona:hover {
-  fill-opacity: 0.34;
+.mappa-zone-overlay,
+.mappa-zona-attiva {
+  pointer-events: none;
 }
 
 .leaflet-tooltip.mappa-zona-etichetta {

@@ -32,15 +32,31 @@ const MODELLI_AI = [
 ];
 
 const ZONE = [
-  "Centro storico",
-  "Città Universitaria",
+  "Barca",
+  "Bertalia - Noce",
+  "Beverara",
+  "Birra - Bargellino - Lavino",
   "Bolognina",
-  "San Donato",
-  "Massarenti",
+  "Borgo Panigale",
+  "Casteldebole - Pontelungo",
+  "Cirenaica - Massarenti - Scandellara",
+  "Corticella - Dozza",
+  "Croce Del Biacco - Roveri",
+  "Fossolo - Due Madonne",
+  "Galvani",
+  "Irnerio",
+  "Lungo Savena",
+  "Malpighi",
+  "Marconi",
   "Murri",
-  "Saragozza",
-  "San Mamolo",
+  "Osservanza - Paderno",
+  "Pontevecchio - Mazzini",
+  "Saffi",
+  "San Donato Nuovo",
+  "San Donato Vecchio",
   "Santa Viola",
+  "Saragozza - San Luca",
+  "Via Toscana - S. Ruffillo - Monte Donato",
 ];
 
 const TIPOLOGIE = [
@@ -219,7 +235,7 @@ async function geocodifica(indirizzo, zona = "") {
 
   if (!pulito) return null;
 
-  // La zona nel testo di ricerca confonde Nominatim (es. "Città Universitaria"),
+  // La zona nel testo di ricerca confonde Nominatim (es. "Cirenaica - Massarenti - Scandellara"),
   // quindi si cerca prima solo via + Bologna; la zona resta un'informazione
   // accessoria per l'annuncio.
   const query = /bologna/i.test(pulito) ? pulito : `${pulito}, Bologna, Italia`;
@@ -284,7 +300,7 @@ Chiavi richieste:
   "title": "titolo breve e chiaro dell'annuncio",
   "description": "descrizione dell'annuncio ricavata dal messaggio",
   "address": "via e numero civico se scritti nel messaggio, altrimenti stringa vuota",
-  "zone": una tra "Centro storico", "Città Universitaria", "Bolognina", "San Donato", "Massarenti", "Murri", "Saragozza", "San Mamolo", "Santa Viola" oppure "",
+  "zone": una tra "Barca", "Bertalia - Noce", "Beverara", "Birra - Bargellino - Lavino", "Bolognina", "Borgo Panigale", "Casteldebole - Pontelungo", "Cirenaica - Massarenti - Scandellara", "Corticella - Dozza", "Croce Del Biacco - Roveri", "Fossolo - Due Madonne", "Galvani", "Irnerio", "Lungo Savena", "Malpighi", "Marconi", "Murri", "Osservanza - Paderno", "Pontevecchio - Mazzini", "Saffi", "San Donato Nuovo", "San Donato Vecchio", "Santa Viola", "Saragozza - San Luca", "Via Toscana - S. Ruffillo - Monte Donato" oppure "",
   "subzone": "zona o via più precisa citata nel messaggio, altrimenti stringa vuota",
   "monthlyPrice": numero intero in euro oppure 0,
   "expensesExcluded": true oppure false,
@@ -309,7 +325,7 @@ Regole:
 - Non inserire numeri di telefono, email, username o altri contatti personali.
 - Se il messaggio è in inglese o in un'altra lingua, estrai comunque i dati.
 - Imposta genderPreference a "Solo ragazze" se il testo richiede solo donne, ragazze o studentesse; "Solo ragazzi" se richiede solo uomini, ragazzi o maschi; altrimenti "Indifferente".
-- Scegli "zone" tra le nove zone elencate solo se il messaggio nomina chiaramente quella zona o una via o quartiere che le corrisponde (es. "Centro storico" per "centro", "centro storico", "dentro le mura", "Malpighi", "piazza Maggiore"; "Città Universitaria" per "zona universitaria", "via Zamboni", "via Irnerio"; "Bolognina" per "Bolognina", "stazione"; "San Donato" per "San Donato", "Fiera"; "Massarenti" per "Sant'Orsola", "via Mazzini"; "Murri" per "Murri", "Lunetta Gamberini", "via Nadi"; "Saragozza" per "Saffi"; "San Mamolo"; "Santa Viola" per "zona MAST", "Borgo Panigale"). Se il messaggio cita una zona di Bologna non coperta o è troppo generica, usa "" e riporta il testo originale della zona in "subzone".
+- Scegli "zone" tra le 25 zone ufficiali elencate solo se il messaggio nomina chiaramente quella zona o una via o quartiere che le corrisponde (es. "Irnerio" per "zona universitaria", "via Zamboni", "via Irnerio", "piazza Verdi"; "Bolognina" per "Bolognina", "stazione"; "Beverara" per "via della Beverara"; "San Donato Vecchio" per "San Donato", "Fiera", "via del Lavoro"; "San Donato Nuovo" per "San Donato Nuovo", "Pilastro"; "Cirenaica - Massarenti - Scandellara" per "Massarenti", "Sant'Orsola", "via Mazzini", "Cirenaica"; "Murri" per "Murri", "Lunetta Gamberini", "via Nadi"; "Via Toscana - S. Ruffillo - Monte Donato" per "via Cilea", "San Ruffillo", "via dell'Uccellino"; "Pontevecchio - Mazzini" per "Ponte Vecchio", "via Lombardia"; "Saragozza - San Luca" per "Saragozza", "via Zucchi", "via Roncati"; "Saffi" per "Saffi", "via Montenero"; "Osservanza - Paderno" per "San Mamolo", "via di Barbiano"; "Santa Viola" per "Santa Viola", "zona MAST", "via Menganti"; "Casteldebole - Pontelungo" per "via del Triumvirato", "Casteldebole"; "Galvani" per "Santo Stefano", "Strada Maggiore", "Porta Castiglione", "Giardini Margherita"; "Malpighi" per "piazza Malpighi", "via San Felice", "viale Aldini", "centro"; "Marconi" per "via Milazzo", "via don Minzoni", "via Fontanina"). Se il messaggio cita Bologna in modo generico o una zona non riconducibile a una sola zona, usa "" e riporta il testo originale della zona in "subzone".
 - Se il messaggio non parla di un annuncio immobiliare, restituisci listingType "" e spiega il motivo in notes.`;
 
 function estraiJson(dalTesto) {
@@ -364,11 +380,13 @@ function normalizzaDraft(dati, opzioni = {}) {
     : "";
   if (tipo === "roommateAds" && !roommateType) roommateType = "offro";
 
-  const zoneRaw = testoPulito(d.zone, 60);
+  const zoneRaw = testoPulito(d.zone, 80);
   const zonaTrovata =
-    ZONE.find((z) => z.toLowerCase() === zoneRaw.toLowerCase()) || "";
+    ZONE.find((z) => z.toLowerCase() === zoneRaw.toLowerCase()) ||
+    ZONE.find((z) => normalizzaTesto(z) === normalizzaTesto(zoneRaw)) ||
+    zonaDaTesto(zoneRaw);
   const zone =
-    zonaTrovata || (tipo && !opzioni.consentiZonaVuota ? "Città Universitaria" : "");
+    zonaTrovata || (tipo && !opzioni.consentiZonaVuota ? "Irnerio" : "");
 
   const propertyTypeRaw = testoPulito(d.propertyType, 60);
   const propertyType =
@@ -476,7 +494,7 @@ Ogni oggetto deve avere le chiavi:
   "roommateType": "offro" oppure "cerco" oppure "",
   "title": "titolo breve e chiaro in italiano",
   "description": "descrizione dell'annuncio ricavata dalla riga",
-  "zone": una tra "Centro storico", "Città Universitaria", "Bolognina", "San Donato", "Massarenti", "Murri", "Saragozza", "San Mamolo", "Santa Viola" oppure "",
+  "zone": una tra "Barca", "Bertalia - Noce", "Beverara", "Birra - Bargellino - Lavino", "Bolognina", "Borgo Panigale", "Casteldebole - Pontelungo", "Cirenaica - Massarenti - Scandellara", "Corticella - Dozza", "Croce Del Biacco - Roveri", "Fossolo - Due Madonne", "Galvani", "Irnerio", "Lungo Savena", "Malpighi", "Marconi", "Murri", "Osservanza - Paderno", "Pontevecchio - Mazzini", "Saffi", "San Donato Nuovo", "San Donato Vecchio", "Santa Viola", "Saragozza - San Luca", "Via Toscana - S. Ruffillo - Monte Donato" oppure "",
   "subzone": "via o zona citata nella riga",
   "monthlyPrice": numero intero o decimale in euro (0 se non indicato),
   "expensesExcluded": true oppure false,
@@ -498,7 +516,7 @@ Regole:
 - Prezzo: converti in numero senza simbolo €. "a testa" o "a posto" è il prezzo per persona. "spese escluse", "bollette escluse", "utenze escluse" significano expensesExcluded true con expensesAmount 0 se non indicato; "condominio incluso", "tutto incluso", "spese incluse" significano expensesExcluded false. Se c'è un importo separato per spese o condominio, mettilo in expensesAmount e imposta expensesExcluded true.
 - Disponibilità: converti in AAAA-MM-GG usando la data di oggi indicata nel messaggio ("subito" = data di oggi; "gennaio" = 1 gennaio; "metà gennaio" = 15 gennaio; "1 febbraio" = 1 febbraio dell'anno prossimo se la data è già passata). Se "non indicato" usa la data di oggi.
 - Requisiti: "solo donne", "studentesse", "ragazza" significano genderPreference "Solo ragazze"; "solo maschi", "ragazzi" significano "Solo ragazzi". "studenti" o "studentesse" significano occupationPreference "Solo studenti"; "lavoratori" o "lavoratrici" "Solo lavoratori"; entrambi "Studenti e lavoratori". "no fumatori" significa smokersAllowed false; animali ammessi solo se scritto esplicitamente.
-- zone: scegli una delle nove zone SOLO se la riga nomina chiaramente quella zona, una via o un quartiere che le corrisponde (es. "Centro storico" per "centro", "centro storico", "dentro le mura", "Malpighi", "piazza Maggiore"; "Città Universitaria" per "via Zamboni", "zona universitaria", "via Irnerio"; "Bolognina" per "Bolognina", "stazione", "via della Liberazione"; "San Donato" per "San Donato", "Fiera", "via del Lavoro"; "Massarenti" per "Massarenti", "Sant'Orsola", "via Mazzini"; "Murri" per "Murri", "Lunetta Gamberini", "via Nadi", "Ponte Vecchio"; "Saragozza" per "Saragozza", "Saffi"; "San Mamolo" per "San Mamolo", "via di Barbiano"; "Santa Viola" per "Santa Viola", "zona MAST", "Borgo Panigale"). Se la riga cita una zona di Bologna non coperta o è troppo generica, usa "" e riporta il testo originale della zona in "subzone".
+- zone: scegli una delle 25 zone ufficiali SOLO se la riga nomina chiaramente quella zona, una via o un quartiere che le corrisponde (es. "Irnerio" per "via Zamboni", "zona universitaria", "via Irnerio", "Piazza Verdi"; "Bolognina" per "Bolognina", "stazione", "via della Liberazione"; "Beverara" per "via della Beverara"; "San Donato Vecchio" per "San Donato", "Fiera", "via del Lavoro"; "San Donato Nuovo" per "San Donato Nuovo", "Pilastro"; "Cirenaica - Massarenti - Scandellara" per "Massarenti", "Sant'Orsola", "via Mazzini"; "Murri" per "Murri", "Lunetta Gamberini", "via Nadi"; "Via Toscana - S. Ruffillo - Monte Donato" per "via Cilea", "San Ruffillo", "via dell'Uccellino"; "Pontevecchio - Mazzini" per "Ponte Vecchio", "via Lombardia"; "Saragozza - San Luca" per "Saragozza", "via Zucchi", "via Roncati"; "Saffi" per "Saffi", "via Montenero"; "Osservanza - Paderno" per "San Mamolo", "via di Barbiano"; "Santa Viola" per "Santa Viola", "zona MAST", "via Menganti"; "Casteldebole - Pontelungo" per "via del Triumvirato"; "Galvani" per "Santo Stefano", "Strada Maggiore", "Porta Castiglione"; "Malpighi" per "piazza Malpighi", "via San Felice", "viale Aldini", "centro"; "Marconi" per "via Milazzo", "via don Minzoni", "via Fontanina"). Se la riga cita una zona di Bologna non riconducibile a una di queste 25 zone o è troppo generica, usa "" e riporta il testo originale della zona in "subzone".
 - subzone: riporta la via e la zona scritte nella riga, senza inventare.
 - Non inserire numeri di telefono, email, username o altri contatti personali.
 - Se una riga non contiene un annuncio immobiliare, restituisci comunque l'oggetto con listingType "" e il motivo in notes.`;
@@ -874,15 +892,33 @@ function tipoDaRiga(riga) {
 }
 
 const ZONE_RIGA = [
-  ["Città Universitaria", ["universitaria", "zamboni", "piazza verdi", "oberdan", "irnerio", "via todaro"]],
-  ["Bolognina", ["bolognina", "jacopo della quercia", "beverara", "ferrarese", "piazza dell unita", "della liberazione", "serlio"]],
-  ["San Donato", ["san donato", "fiera", "via del lavoro"]],
-  ["Murri", ["murri", "cilea", "lunetta gamberini", "via nadi", "casanova", "ponte vecchio", "via lombardia", "mezzofanti"]],
-  ["Massarenti", ["massarenti", "sant orsola", "via alberti", "mazzini", "agnesi"]],
-  ["Saragozza", ["saragozza", "saffi", "zucchi", "roncati", "guerrini", "turati", "montenero"]],
-  ["San Mamolo", ["san mamolo", "aldini", "barbiano"]],
-  ["Santa Viola", ["santa viola", "zona mast", "menganti", "triumvirato", "borgo panigale"]],
-  ["Centro storico", ["centro", "dentro le mura", "malpighi", "fontanina", "san felice", "strada maggiore", "milazzo", "minzoni", "castiglione", "giardini margherita"]],
+  ["Irnerio", ["universitaria", "zamboni", "piazza verdi", "oberdan", "irnerio", "todaro", "porta san donato"]],
+  ["Bolognina", ["bolognina", "jacopo della quercia", "ferrarese", "piazza dell unita", "della liberazione", "serlio"]],
+  ["Beverara", ["beverara"]],
+  ["Bertalia - Noce", ["bertalia", "noce"]],
+  ["Corticella - Dozza", ["corticella", "dozza"]],
+  ["San Donato Nuovo", ["san donato nuovo", "pilastro", "caab", "cadriano"]],
+  ["San Donato Vecchio", ["san donato", "fiera", "via del lavoro", "mercato san donato"]],
+  ["Via Toscana - S. Ruffillo - Monte Donato", ["cilea", "via toscana", "s ruffillo", "san ruffillo", "monte donato", "uccellino"]],
+  ["Murri", ["murri", "lunetta gamberini", "via nadi", "casanova", "mezzofanti", "via alberti"]],
+  ["Pontevecchio - Mazzini", ["ponte vecchio", "via lombardia"]],
+  ["Cirenaica - Massarenti - Scandellara", ["cirenaica", "massarenti", "sant orsola", "scandellara", "mazzini", "agnesi"]],
+  ["Croce Del Biacco - Roveri", ["croce del biacco", "biacco", "roveri"]],
+  ["Fossolo - Due Madonne", ["fossolo", "due madonne"]],
+  ["Lungo Savena", ["lungo savena"]],
+  ["Galvani", ["galvani", "strada maggiore", "castiglione", "santo stefano", "giardini margherita"]],
+  ["Marconi", ["marconi", "milazzo", "minzoni", "fontanina"]],
+  ["Malpighi", ["malpighi", "san felice", "aldini"]],
+  ["Saffi", ["saffi", "montenero"]],
+  ["Saragozza - San Luca", ["saragozza", "zucchi", "roncati", "guerrini", "turati"]],
+  ["Osservanza - Paderno", ["osservanza", "paderno", "san mamolo", "barbiano"]],
+  ["Santa Viola", ["santa viola", "zona mast", "menganti"]],
+  ["Casteldebole - Pontelungo", ["casteldebole", "pontelungo", "triumvirato"]],
+  ["Barca", ["zona barca", "barca"]],
+  ["Borgo Panigale", ["borgo panigale"]],
+  ["Birra - Bargellino - Lavino", ["bargellino", "lavino", "la birra", "birra"]],
+  // Ripiego per indicazioni generiche come "centro" o "dentro le mura".
+  ["Malpighi", ["centro", "dentro le mura"]],
 ];
 
 function zonaDaTesto(testo) {
@@ -1198,7 +1234,9 @@ function datiAnnuncioExcel(riga, draft, chiave, hash) {
     riga.riassunto ||
     title
   ).slice(0, 2000);
-  const zone = ZONE.includes(draft.zone) ? draft.zone : "";
+  const zone = ZONE.includes(draft.zone)
+    ? draft.zone
+    : zonaDaTesto(`${riga.zona || ""} ${riga.riassunto || ""}`);
   const subzone = (draft.subzone || (zone ? "" : riga.zona) || "").slice(0, 120);
 
   const dati = {

@@ -12,11 +12,106 @@ import POLIGONI_ZONE from "../utils/zonePoligoni.json";
 
 const BOLOGNA = [44.4949, 11.3426];
 
-// Inquadratura iniziale sulla parte centrale di Bologna.
-const LIMITI_MAPPA = L.latLngBounds([44.463, 11.284], [44.526, 11.393]);
+// Riquadro di Bologna: comprende tutte le zone, comprese quelle grandi in
+// periferia, fino ai bordi delle città vicine (che restano senza colore).
+const LIMITI_ZONE = {
+  sw: [44.417, 11.226],
+  ne: [44.56, 11.437],
+};
+const LARGHEZZA_SVG = 2400;
+
+const LIMITI_MAPPA = L.latLngBounds(
+  [LIMITI_ZONE.sw[0], LIMITI_ZONE.sw[1]],
+  [LIMITI_ZONE.ne[0], LIMITI_ZONE.ne[1]]
+);
 
 const ZONA_PER_NOME = Object.fromEntries(
   ZONE_MAPPA.map((z) => [z.nome, z])
+);
+
+// Poligoni delle zone pronti per il controllo della zona sotto il mouse.
+const ZONE = ZONE_MAPPA.map((z) => {
+  const anello = (POLIGONI_ZONE[z.nome] || [])[0] || [];
+  let minLat = Infinity;
+  let maxLat = -Infinity;
+  let minLng = Infinity;
+  let maxLng = -Infinity;
+  anello.forEach(([lat, lng]) => {
+    if (lat < minLat) minLat = lat;
+    if (lat > maxLat) maxLat = lat;
+    if (lng < minLng) minLng = lng;
+    if (lng > maxLng) maxLng = lng;
+  });
+  return { ...z, anello, bbox: [minLat, maxLat, minLng, maxLng] };
+}).filter((z) => z.anello.length >= 3);
+
+function dentroAnello(lat, lng, anello) {
+  let dentro = false;
+  for (let i = 0, j = anello.length - 1; i < anello.length; j = i++) {
+    const [latI, lngI] = anello[i];
+    const [latJ, lngJ] = anello[j];
+    if (
+      (latI > lat) !== (latJ > lat) &&
+      lng < ((lngJ - lngI) * (lat - latI)) / (latJ - latI) + lngI
+    ) {
+      dentro = !dentro;
+    }
+  }
+  return dentro;
+}
+
+function zonaDaPunto(lat, lng) {
+  for (const z of ZONE) {
+    const [minLat, maxLat, minLng, maxLng] = z.bbox;
+    if (lat < minLat || lat > maxLat || lng < minLng || lng > maxLng) {
+      continue;
+    }
+    if (dentroAnello(lat, lng, z.anello)) return z;
+  }
+  return null;
+}
+
+const mercatore = (lat) =>
+  Math.log(Math.tan(Math.PI / 4 + (lat * Math.PI) / 360));
+
+// Immagine SVG unica con tutte le zone colorate, proiettata come la mappa
+// (Web Mercator). Si crea una volta sola all'avvio: la mappa la mostra già
+// pronta sopra le tessere e non la ricarica quando viene spostata.
+function creaSvgZone() {
+  const [swLat, swLng] = LIMITI_ZONE.sw;
+  const [neLat, neLng] = LIMITI_ZONE.ne;
+  const yNord = mercatore(neLat);
+  const ySud = mercatore(swLat);
+  const larghezza = LARGHEZZA_SVG;
+  const altezza = Math.round(
+    (larghezza * (yNord - ySud)) / (((neLng - swLng) * Math.PI) / 180)
+  );
+
+  const x = (lng) => ((lng - swLng) / (neLng - swLng)) * larghezza;
+  const y = (lat) => ((yNord - mercatore(lat)) / (yNord - ySud)) * altezza;
+
+  const percorsi = ZONE.map((z) => {
+    const d = `${z.anello
+      .map(
+        ([lat, lng], i) =>
+          `${i === 0 ? "M" : "L"}${x(lng).toFixed(1)} ${y(lat).toFixed(1)}`
+      )
+      .join("")}Z`;
+    return `<path d="${d}" fill="${z.colore}" fill-opacity="0.28"/>`;
+  }).join("");
+
+  const svg =
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${larghezza}" ` +
+    `height="${altezza}" viewBox="0 0 ${larghezza} ${altezza}">` +
+    `${percorsi}</svg>`;
+
+  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+}
+
+const IMMAGINE_ZONE = creaSvgZone();
+const LIMITI_IMMAGINE_ZONE = L.latLngBounds(
+  [LIMITI_ZONE.sw[0], LIMITI_ZONE.sw[1]],
+  [LIMITI_ZONE.ne[0], LIMITI_ZONE.ne[1]]
 );
 
 function prezzoAnnuncio(a, tipo) {
@@ -30,6 +125,9 @@ function MappaAnnunci({ annunci = [], tipo }) {
   const divRef = useRef(null);
   const mappaRef = useRef(null);
   const gruppoRef = useRef(null);
+  const zonaAttivaRef = useRef(null);
+  const evidenziaRef = useRef(null);
+  const timerTapRef = useRef(null);
   const [senzaAperto, setSenzaAperto] = useState(false);
 
   // Annunci senza una posizione valida tra le zone della mappa.
@@ -59,26 +157,97 @@ function MappaAnnunci({ annunci = [], tipo }) {
         '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap</a>',
     }).addTo(mappa);
 
-    // Zone colorate con i confini reali e colore trasparente,
-    // così la mappa sottostante resta leggibile.
-    ZONE_MAPPA.forEach((z) => {
-      const anelli = POLIGONI_ZONE[z.nome] || [];
-      anelli.forEach((anello) => {
-        L.polygon(anello, {
-          color: z.colore,
+    // Zone colorate: un'unica immagine già pronta, sopra le tessere della
+    // mappa. Spostando o ingrandendo la mappa l'immagine si muove con lei e
+    // non viene mai ricaricata.
+    L.imageOverlay(IMMAGINE_ZONE, LIMITI_IMMAGINE_ZONE, {
+      className: "mappa-zone-overlay",
+      interactive: false,
+      opacity: 1,
+    }).addTo(mappa);
+
+    const etichetta = L.tooltip({
+      className: "mappa-zona-etichetta",
+      direction: "top",
+      offset: [0, -10],
+    });
+
+    const nascondiZona = () => {
+      if (timerTapRef.current) {
+        window.clearTimeout(timerTapRef.current);
+        timerTapRef.current = null;
+      }
+      if (evidenziaRef.current) {
+        mappa.removeLayer(evidenziaRef.current);
+        evidenziaRef.current = null;
+      }
+      if (mappa.hasLayer(etichetta)) mappa.removeLayer(etichetta);
+      zonaAttivaRef.current = null;
+    };
+
+    const mostraZona = (zona, latlng) => {
+      if (zonaAttivaRef.current?.nome !== zona.nome) {
+        if (evidenziaRef.current) mappa.removeLayer(evidenziaRef.current);
+        evidenziaRef.current = L.polygon(zona.anello, {
+          interactive: false,
+          color: zona.colore,
           weight: 2,
-          opacity: 0.85,
-          fillColor: z.colore,
-          fillOpacity: 0.24,
-          className: "mappa-zona",
-        })
-          .bindTooltip(z.nome, {
-            className: "mappa-zona-etichetta",
-            sticky: true,
-            direction: "top",
-          })
-          .addTo(mappa);
-      });
+          opacity: 0.95,
+          fillColor: zona.colore,
+          fillOpacity: 0.1,
+          className: "mappa-zona-attiva",
+        }).addTo(mappa);
+        zonaAttivaRef.current = zona;
+      }
+      etichetta.setLatLng(latlng).setContent(zona.nome);
+      if (!mappa.hasLayer(etichetta)) etichetta.addTo(mappa);
+    };
+
+    const sopraInterfaccia = (evento) => {
+      const bersaglio = evento.originalEvent?.target;
+      return Boolean(
+        bersaglio?.closest?.(
+          ".leaflet-marker-icon, .leaflet-popup, .leaflet-control, .mappa-pubblica__senza"
+        )
+      );
+    };
+
+    mappa.on("mousemove", (e) => {
+      if (timerTapRef.current) {
+        window.clearTimeout(timerTapRef.current);
+        timerTapRef.current = null;
+      }
+      if (sopraInterfaccia(e)) {
+        nascondiZona();
+        return;
+      }
+      const zona = zonaDaPunto(e.latlng.lat, e.latlng.lng);
+      if (!zona) {
+        nascondiZona();
+        return;
+      }
+      mostraZona(zona, e.latlng);
+    });
+
+    mappa.on("mouseout", nascondiZona);
+    mappa.on("movestart", nascondiZona);
+
+    // Al tocco (o al clic) la zona resta indicata per qualche secondo.
+    mappa.on("click", (e) => {
+      if (sopraInterfaccia(e)) return;
+      const zona = zonaDaPunto(e.latlng.lat, e.latlng.lng);
+      if (!zona) return;
+      mostraZona(zona, e.latlng);
+      if (timerTapRef.current) window.clearTimeout(timerTapRef.current);
+      timerTapRef.current = window.setTimeout(() => {
+        timerTapRef.current = null;
+        if (evidenziaRef.current) {
+          mappa.removeLayer(evidenziaRef.current);
+          evidenziaRef.current = null;
+        }
+        if (mappa.hasLayer(etichetta)) mappa.removeLayer(etichetta);
+        zonaAttivaRef.current = null;
+      }, 2600);
     });
 
     const gruppo = L.layerGroup().addTo(mappa);
@@ -87,7 +256,7 @@ function MappaAnnunci({ annunci = [], tipo }) {
 
     const adatta = () => {
       mappa.invalidateSize();
-      mappa.fitBounds(LIMITI_MAPPA, { padding: [6, 6], maxZoom: 13 });
+      mappa.fitBounds(LIMITI_MAPPA, { padding: [2, 2], maxZoom: 13 });
     };
     const timer = window.setTimeout(adatta, 150);
     const timer2 = window.setTimeout(adatta, 600);
@@ -95,6 +264,12 @@ function MappaAnnunci({ annunci = [], tipo }) {
     return () => {
       window.clearTimeout(timer);
       window.clearTimeout(timer2);
+      if (timerTapRef.current) {
+        window.clearTimeout(timerTapRef.current);
+        timerTapRef.current = null;
+      }
+      zonaAttivaRef.current = null;
+      evidenziaRef.current = null;
       mappa.remove();
       mappaRef.current = null;
       gruppoRef.current = null;
@@ -155,9 +330,7 @@ function MappaAnnunci({ annunci = [], tipo }) {
 
         popup.append(titolo, prezzo, zonaTesto, link);
 
-        L.marker([lat, lng], { icon: icona })
-          .bindPopup(popup)
-          .addTo(gruppo);
+        L.marker([lat, lng], { icon: icona }).bindPopup(popup).addTo(gruppo);
       });
     });
   }, [annunci, tipo]);

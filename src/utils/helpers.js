@@ -1,16 +1,32 @@
-// Zone della mappa pubblica: colore e centro usato per i pin.
-// I confini sono i poligoni ufficiali del Comune di Bologna
-// (file zonePoligoni.json), raggruppati in queste zone.
+// Zone della mappa pubblica: sono le 25 zone di prossimità ufficiali del
+// Comune di Bologna. Ognuna ha il proprio poligono (zonePoligoni.json),
+// un colore e il centro usato per distribuire i pin degli annunci.
 export const ZONE_MAPPA = [
-  { nome: "Centro storico", centro: [44.4935, 11.3435], colore: "#e11d48" },
-  { nome: "Città Universitaria", centro: [44.4975, 11.3495], colore: "#2563eb" },
-  { nome: "Bolognina", centro: [44.5135, 11.3435], colore: "#7c3aed" },
-  { nome: "San Donato", centro: [44.506, 11.365], colore: "#0891b2" },
-  { nome: "Massarenti", centro: [44.4895, 11.372], colore: "#ea580c" },
-  { nome: "Murri", centro: [44.478, 11.37], colore: "#84cc16" },
-  { nome: "Saragozza", centro: [44.4925, 11.323], colore: "#15803d" },
-  { nome: "San Mamolo", centro: [44.4835, 11.338], colore: "#0f766e" },
-  { nome: "Santa Viola", centro: [44.506, 11.301], colore: "#c026d3" },
+  { nome: "Barca", centro: [44.496, 11.2925], colore: "#2563eb" },
+  { nome: "Bertalia - Noce", centro: [44.5325, 11.3241], colore: "#ea580c" },
+  { nome: "Beverara", centro: [44.5204, 11.3318], colore: "#16a34a" },
+  { nome: "Birra - Bargellino - Lavino", centro: [44.534, 11.2667], colore: "#9333ea" },
+  { nome: "Bolognina", centro: [44.5139, 11.3458], colore: "#e11d48" },
+  { nome: "Borgo Panigale", centro: [44.5108, 11.2602], colore: "#0891b2" },
+  { nome: "Casteldebole - Pontelungo", centro: [44.5068, 11.2837], colore: "#92400e" },
+  { nome: "Cirenaica - Massarenti - Scandellara", centro: [44.4959, 11.3769], colore: "#7c3aed" },
+  { nome: "Corticella - Dozza", centro: [44.5365, 11.3658], colore: "#db2777" },
+  { nome: "Croce Del Biacco - Roveri", centro: [44.4958, 11.4094], colore: "#0d9488" },
+  { nome: "Fossolo - Due Madonne", centro: [44.4825, 11.3939], colore: "#d97706" },
+  { nome: "Galvani", centro: [44.489, 11.3487], colore: "#dc2626" },
+  { nome: "Irnerio", centro: [44.4984, 11.3507], colore: "#0284c7" },
+  { nome: "Lungo Savena", centro: [44.4606, 11.3792], colore: "#eab308" },
+  { nome: "Malpighi", centro: [44.4935, 11.3357], colore: "#c026d3" },
+  { nome: "Marconi", centro: [44.5013, 11.3377], colore: "#4f46e5" },
+  { nome: "Murri", centro: [44.4802, 11.3646], colore: "#15803d" },
+  { nome: "Osservanza - Paderno", centro: [44.4528, 11.3246], colore: "#b45309" },
+  { nome: "Pontevecchio - Mazzini", centro: [44.4746, 11.3864], colore: "#1d4ed8" },
+  { nome: "Saffi", centro: [44.5041, 11.3205], colore: "#a21caf" },
+  { nome: "San Donato Nuovo", centro: [44.5211, 11.4014], colore: "#ca8a04" },
+  { nome: "San Donato Vecchio", centro: [44.509, 11.3679], colore: "#f97316" },
+  { nome: "Santa Viola", centro: [44.5086, 11.3013], colore: "#be123c" },
+  { nome: "Saragozza - San Luca", centro: [44.473, 11.3045], colore: "#6d28d9" },
+  { nome: "Via Toscana - S. Ruffillo - Monte Donato", centro: [44.4604, 11.3611], colore: "#3f6212" },
 ];
 
 export const ZONE = ZONE_MAPPA.map((z) => z.nome);

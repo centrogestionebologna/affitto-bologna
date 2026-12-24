@@ -49,7 +49,7 @@ const DEMO = [
     type: "listing",
     event: "new",
     listingType: "properties",
-    text: "Camera singola • € 450/mese • Città Universitaria",
+    text: "Camera singola • € 450/mese • Irnerio",
     data: ADESSO,
   },
   {

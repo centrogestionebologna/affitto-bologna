@@ -147,7 +147,7 @@ export async function pubblicaAnnuncioOspiteDaMessaggio(messageId) {
     availableFrom: /^\d{4}-\d{2}-\d{2}$/.test(d.availableFrom || "")
       ? d.availableFrom
       : oggi,
-    zone: d.zone || "Città Universitaria",
+    zone: d.zone || "Irnerio",
     subzone: (d.subzone || "").slice(0, 120),
     propertyType,
     genderPreference: d.genderPreference || "Indifferente",
