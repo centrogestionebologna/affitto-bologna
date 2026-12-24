@@ -49,7 +49,7 @@ const DEMO = [
     type: "listing",
     event: "new",
     listingType: "properties",
-    text: "Camera singola • Irnerio • € 450/mese • 🩷",
+    text: "🏠 Camera singola 🩷 Solo ragazze\n📍 Irnerio • Via Irnerio\n💶 € 450/mese (spese incluse)",
     data: ADESSO,
   },
   {
@@ -65,7 +65,7 @@ const DEMO = [
     type: "listing",
     event: "reactivated",
     listingType: "roommateAds",
-    text: "Cerco posto letto • Murri • budget € 400",
+    text: "🏠 Cerco posto letto 🩵 Solo ragazzi\n📍 Murri\n💶 Budget: € 400/mese",
     data: ADESSO,
   },
 ];
@@ -210,7 +210,9 @@ function AnteprimaChat({
                           ? "Di nuovo disponibile"
                           : "Nuovo annuncio"}
                       </span>
-                      <span className="chat__annuncio-testo">{m.text}</span>
+                      <span className="chat__annuncio-testo" style={{ whiteSpace: "pre-line" }}>
+                        {m.text}
+                      </span>
                       <time>{ora(m.data)}</time>
                     </div>
                   </div>

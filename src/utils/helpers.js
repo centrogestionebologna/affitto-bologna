@@ -1,3 +1,5 @@
+import { viaAnnuncio } from "./vieBologna";
+
 // Zone della mappa pubblica: sono le 25 zone di prossimità ufficiali del
 // Comune di Bologna. Ognuna ha il proprio poligono (zonePoligoni.json),
 // un colore e il centro usato per distribuire i pin degli annunci.
@@ -68,7 +70,7 @@ export const classeBordoGenere = (valore) => {
 export function testoGenere(valore) {
   if (!valore) return "";
   const sesso = sessoGenere(valore);
-  const cuore = sesso === "femmina" ? "🩷" : sesso === "maschio" ? "💙" : "🤍";
+  const cuore = sesso === "femmina" ? "🩷" : sesso === "maschio" ? "🩵" : "🤍";
   return `${cuore} Genere: ${valore}`;
 }
 
@@ -259,22 +261,43 @@ export function chiSono(a) {
 export function riepilogoChat(a, tipo) {
   const cerco =
     (tipo === ROOMMATES || tipo === PROPERTIES) && a.roommateType === "cerco";
-  const prezzo = cerco
-    ? `budget € ${a.monthlyPrice}`
-    : `€ ${totaleMensile(a)}/mese`;
   const tipologia =
     a.propertyTypes?.length > 1
       ? `${a.propertyTypes.length} tipologie`
       : a.propertyType;
-  const sesso = sessoGenere(a.genderPreference);
-  const genere = sesso === "femmina" ? "🩷" : sesso === "maschio" ? "💙" : "";
   const cosa = cerco
     ? tipo === ROOMMATES
       ? "Cerco posto letto"
       : "Cerco casa"
     : tipologia;
 
-  return [cosa, a.zone, prezzo, genere].filter(Boolean).join(" • ");
+  const soloGenere =
+    a.genderPreference === "Solo ragazze" ||
+    a.genderPreference === "Solo ragazzi";
+  const genereEmoji =
+    sessoGenere(a.genderPreference) === "femmina" ? "🩷" : "🩵";
+  const rigaTipologia = soloGenere
+    ? `${cosa} ${genereEmoji} ${a.genderPreference}`
+    : cosa;
+
+  const datiVia = viaAnnuncio(a);
+  const rigaZona = [a.zone || a.subzone, datiVia.via].filter(Boolean).join(" • ");
+
+  let rigaPrezzo;
+  if (cerco) {
+    rigaPrezzo = `Budget: € ${a.monthlyPrice}/mese`;
+  } else if (a.expensesExcluded === true) {
+    const spese = Number(a.expensesAmount) > 0 ? ` + € ${a.expensesAmount} spese` : " + spese escluse";
+    rigaPrezzo = `€ ${a.monthlyPrice}/mese${spese}`;
+  } else if (a.expensesExcluded === false) {
+    rigaPrezzo = `€ ${a.monthlyPrice}/mese (spese incluse)`;
+  } else {
+    rigaPrezzo = `€ ${a.monthlyPrice}/mese`;
+  }
+
+  return [`🏠 ${rigaTipologia}`, `📍 ${rigaZona || "Zona non indicata"}`, `💶 ${rigaPrezzo}`]
+    .filter(Boolean)
+    .join("\n");
 }
 
 // Restituisce "Nome C." partendo da nome e cognome separati.

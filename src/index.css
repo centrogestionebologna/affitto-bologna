@@ -1220,6 +1220,7 @@ textarea:focus {
 .chat__annuncio-testo {
   font-size: 0.9rem;
   font-weight: 600;
+  white-space: pre-line;
 }
 
 .chat__annuncio time {
@@ -3086,4 +3087,51 @@ button.menu-navigazione__voce {
   width: 100%;
   height: 100%;
   border: 0;
+}
+
+.chat__annuncio-azioni {
+  display: flex;
+  gap: 8px;
+  margin-top: 6px;
+  flex-wrap: wrap;
+}
+
+.chat__annuncio-bottone {
+  border: 0;
+  border-radius: 999px;
+  padding: 4px 10px;
+  font-size: 0.78rem;
+  font-weight: 700;
+  cursor: pointer;
+  background: #fff;
+  color: #8a5a00;
+  border: 1px solid #ecc35c;
+}
+
+.chat__annuncio-bottone:hover {
+  background: #fff8e1;
+}
+
+.mappa-popup__apri {
+  margin-top: 6px;
+  border: 0;
+  border-radius: 8px;
+  padding: 6px 10px;
+  font-size: 0.8rem;
+  font-weight: 700;
+  cursor: pointer;
+  background: #1f7a8c;
+  color: #fff;
+}
+
+.mappa-senza__apri {
+  width: 100%;
+  text-align: left;
+  border: 0;
+  background: none;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 4px 0;
 }

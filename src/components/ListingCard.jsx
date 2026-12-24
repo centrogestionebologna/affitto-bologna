@@ -1,10 +1,11 @@
 import { useState } from "react";
 
+import AnnuncioPopup from "./AnnuncioPopup";
+
 import {
   PROPERTIES,
   ROOMMATES,
   chiSono,
-  percorsoDettaglio,
   testoGenere,
   totaleMensile,
 } from "../utils/helpers";
@@ -212,33 +213,12 @@ function ListingCard({ annuncio: a, tipo, compatta = false, children }) {
       )}
     </article>
 
-    {aperto && (
-      <div
-        className="annuncio-popup"
-        role="dialog"
-        aria-modal="true"
-        onClick={() => setAperto(false)}
-      >
-        <div
-          className="annuncio-popup__contenuto"
-          onClick={(e) => e.stopPropagation()}
-        >
-          <button
-            type="button"
-            className="annuncio-popup__chiudi"
-            onClick={() => setAperto(false)}
-            aria-label="Chiudi"
-          >
-            ✕
-          </button>
-          <iframe
-            title={a.title || "Annuncio"}
-            src={percorsoDettaglio(tipo, a.id)}
-            className="annuncio-popup__iframe"
-          />
-        </div>
-      </div>
-    )}
+    <AnnuncioPopup
+      tipo={tipo}
+      id={a.id}
+      aperto={aperto}
+      chiudi={() => setAperto(false)}
+    />
     </>
   );
 }

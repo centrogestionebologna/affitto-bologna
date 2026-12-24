@@ -24,11 +24,11 @@ import { ricordaAnnuncioOspiteLocale } from "../services/ospiti";
 import {
   ROOMMATES,
   nomePubblico,
-  percorsoDettaglio,
 } from "../utils/helpers";
 import { mascheraContatti, mascheraLink, trovaLink } from "../utils/contatti";
 import { MenuNavigazione } from "../components/Navbar";
 import ContattaChatModal from "../components/ContattaChatModal";
+import AnnuncioPopup from "../components/AnnuncioPopup";
 
 const COLORI = ["#1f7a8c", "#7b4fa3", "#2d7d46", "#b0356a", "#3a5fb0", "#a0701a"];
 
@@ -109,6 +109,7 @@ const [indiceFissato, setIndiceFissato] = useState(0);
   const [richiesteContatto, setRichiesteContatto] = useState({});
   const [contattoInCorso, setContattoInCorso] = useState("");
   const [messaggioDaContattare, setMessaggioDaContattare] = useState(null);
+  const [annuncioAperto, setAnnuncioAperto] = useState(null);
   const [avvisoNotifiche, setAvvisoNotifiche] = useState("");
 
   const listaRef = useRef(null);
@@ -757,18 +758,34 @@ useEffect(() => {
   }}
 >
                 {separatore}
-                <button
-                  type="button"
-                  className="chat__annuncio"
-                  onClick={() => window.open(percorsoDettaglio(m.listingType, m.listingId), "_blank", "noopener,noreferrer")}
-                >
+                <div className="chat__annuncio">
                   <span className="chat__annuncio-tag">
                     {m.listingType === ROOMMATES ? "👥" : "🏠"}{" "}
                     {m.event === "reactivated" ? "Di nuovo disponibile" : "Nuovo annuncio"}
                   </span>
-                  <span className="chat__annuncio-testo">{m.text}</span>
+                  <span className="chat__annuncio-testo" style={{ whiteSpace: "pre-line" }}>
+                    {m.text}
+                  </span>
+                  <div className="chat__annuncio-azioni">
+                    <button
+                      type="button"
+                      className="chat__annuncio-bottone"
+                      onClick={() => {
+                        if (!utente) {
+                          navigate("/", { state: { motivo: "contatto" } });
+                          return;
+                        }
+                        setAnnuncioAperto({
+                          tipo: m.listingType,
+                          id: m.listingId,
+                        });
+                      }}
+                    >
+                      CONTATTA
+                    </button>
+                  </div>
                   <time>{ora(data)}</time>
-                </button>
+                </div>
                 {isAdmin && (
   <div className="chat__azioni-messaggio">
     <button
@@ -990,6 +1007,13 @@ useEffect(() => {
     {utente && <MenuNavigazione className="menu-navigazione--chat" />}
   </div>
 )}
+
+      <AnnuncioPopup
+        tipo={annuncioAperto?.tipo}
+        id={annuncioAperto?.id}
+        aperto={Boolean(annuncioAperto)}
+        chiudi={() => setAnnuncioAperto(null)}
+      />
 
       {messaggioDaContattare && (
         <ContattaChatModal

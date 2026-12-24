@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+
+import AnnuncioPopup from "./AnnuncioPopup";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 
@@ -7,7 +9,6 @@ import {
   ROOMMATES,
   ZONE_MAPPA,
   classeBordoGenere,
-  percorsoDettaglio,
   totaleMensile,
 } from "../utils/helpers";
 import { posizioneVia, viaAnnuncio } from "../utils/vieBologna";
@@ -209,6 +210,7 @@ function MappaAnnunci({ annunci = [], tipo, singolo = false }) {
       : { tipo: "punto", lat: pos.lat, lng: pos.lng };
   });
   const [senzaAperto, setSenzaAperto] = useState(false);
+  const [annuncioAperto, setAnnuncioAperto] = useState(null);
   const [posizioniCiviche, setPosizioniCiviche] = useState(() =>
     Object.fromEntries(CACHE_POSIZIONI_CIVICHE)
   );
@@ -481,11 +483,16 @@ function MappaAnnunci({ annunci = [], tipo, singolo = false }) {
         const luogo = posizione.via || a.zone || a.subzone || "Bologna";
         zonaTesto.textContent = `📍 ${luogo}`;
 
-        const link = document.createElement("a");
-        link.href = percorsoDettaglio(tipo, a.id);
-        link.target = "_blank";
-        link.rel = "noopener noreferrer";
+        const link = document.createElement("button");
+        link.type = "button";
+        link.className = "mappa-popup__apri";
         link.textContent = "Apri annuncio";
+        link.addEventListener("click", (evento) => {
+          evento.preventDefault();
+          evento.stopPropagation();
+          setAnnuncioAperto({ tipo, id: a.id });
+          if (mappaRef.current) mappaRef.current.closePopup();
+        });
 
         if (singolo) {
           popup.append(titolo, prezzo, zonaTesto);
@@ -535,13 +542,17 @@ function MappaAnnunci({ annunci = [], tipo, singolo = false }) {
                 <ul className="mappa-pubblica__senza-lista">
                   {senzaPosizione.map((a) => (
                     <li key={a.id}>
-                      <a href={percorsoDettaglio(tipo, a.id)}>
+                      <button
+                        type="button"
+                        className="mappa-senza__apri"
+                        onClick={() => setAnnuncioAperto({ tipo, id: a.id })}
+                      >
                         <strong>{a.title || "Annuncio"}</strong>
                         <span>{prezzoAnnuncio(a)}</span>
                         <span>
                           📍 {a.subzone || a.zone || "Zona non indicata"}
                         </span>
-                      </a>
+                      </button>
                     </li>
                   ))}
                 </ul>
@@ -586,6 +597,13 @@ function MappaAnnunci({ annunci = [], tipo, singolo = false }) {
       {annunci.length === 0 && (
         <p className="tenue">Nessun annuncio da mostrare sulla mappa.</p>
       )}
+
+      <AnnuncioPopup
+        tipo={annuncioAperto?.tipo || tipo}
+        id={annuncioAperto?.id}
+        aperto={Boolean(annuncioAperto)}
+        chiudi={() => setAnnuncioAperto(null)}
+      />
     </div>
   );
 }
