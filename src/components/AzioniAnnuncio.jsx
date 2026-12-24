@@ -248,14 +248,24 @@ function SegnalaModal({ annuncio, tipo, chiudi }) {
 
 function AzioniAnnuncio({ annuncio, tipo, salvato, onToggleSalva }) {
   const [segnalaAperto, setSegnalaAperto] = useState(false);
-  const ospite = annuncio.guest === true || !annuncio.ownerId;
+  const esterno = Boolean(annuncio.sourceUrl);
+  const ospite = !esterno && (annuncio.guest === true || !annuncio.ownerId);
 
-  if (!ospite && annuncio.ownerId === auth.currentUser.uid) return null;
+  if (!esterno && !ospite && annuncio.ownerId === auth.currentUser.uid) return null;
 
   return (
     <>
       <SalvaButton salvato={salvato} onToggle={onToggleSalva} />
-      {ospite ? (
+      {esterno ? (
+        <a
+          className="btn btn--primario"
+          href={annuncio.sourceUrl}
+          target="_blank"
+          rel="noreferrer"
+        >
+          🔗 Contatta
+        </a>
+      ) : ospite ? (
         <p className="tenue">
           👤 Annuncio inserito da un ospite: non è possibile contattarlo
           dall&apos;app.

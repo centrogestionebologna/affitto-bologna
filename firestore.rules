@@ -227,6 +227,13 @@ service cloud.firestore {
       allow read, create, update, delete: if isAdmin();
     }
 
+    // Stato dell'import automatico dal foglio Excel: leggibile solo dagli
+    // amministratori. Lo scrive solo il Worker con il token del progetto.
+    match /excelImport/{id} {
+      allow read: if isAdmin();
+      allow write: if false;
+    }
+
     match /chatMessages/{id} {
       // Chi non è registrato può leggere solo un'anteprima (ultimi 30 messaggi)
       allow get: if signed();

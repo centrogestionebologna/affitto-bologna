@@ -569,12 +569,7 @@ useEffect(() => {
   return (
     <section className={"chat" + (tastiera ? " chat--tastiera" : "")}>
 
-      <div className="chat__strumenti">
-        {avvisoNotifiche && (
-          <p className="chat__avviso-notifiche" role="status">
-            {avvisoNotifiche}
-          </p>
-        )}
+      <div className="chat__campanella-wrap">
         <button
           type="button"
           className="chat__campanella"
@@ -584,6 +579,11 @@ useEffect(() => {
         >
           🔔
         </button>
+        {avvisoNotifiche && (
+          <p className="chat__avviso-notifiche" role="status">
+            {avvisoNotifiche}
+          </p>
+        )}
       </div>
 
       {impostazioni.avviso && (
@@ -819,8 +819,9 @@ useEffect(() => {
                       type="button"
                       className="msg__contatta"
                       onClick={() => apriLink(m)}
+                      title="Apri il link"
                     >
-                      🔗 Apri Link
+                      CONTATTA
                     </button>
                   </span>
                 )}

@@ -83,3 +83,8 @@ export async function estraiAnnuncioOspite(messageId) {
 export async function geocodificaIndirizzo(address, zone = "") {
   return chiamaWorker("/api/geocode", { address, zone });
 }
+
+// Controllo manuale del foglio Excel (di solito parte da solo alle 7).
+export async function importaAnnunciExcel() {
+  return chiamaWorker("/api/excel/importa", {});
+}

@@ -28,15 +28,19 @@ const USER_AGENT =
 const MODELLI_AI = [
   "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
   "@cf/meta/llama-3.1-8b-instruct-fast",
-  "@cf/meta/llama-3.1-8b-instruct",
+  "@cf/meta/llama-3.2-3b-instruct",
 ];
 
 const ZONE = [
+  "Centro storico",
   "Città Universitaria",
   "Bolognina",
+  "San Donato",
   "Massarenti",
   "Murri",
   "Saragozza",
+  "San Mamolo",
+  "Santa Viola",
 ];
 
 const TIPOLOGIE = [
@@ -280,7 +284,7 @@ Chiavi richieste:
   "title": "titolo breve e chiaro dell'annuncio",
   "description": "descrizione dell'annuncio ricavata dal messaggio",
   "address": "via e numero civico se scritti nel messaggio, altrimenti stringa vuota",
-  "zone": una tra "Città Universitaria", "Bolognina", "Massarenti", "Murri", "Saragozza" oppure "",
+  "zone": una tra "Centro storico", "Città Universitaria", "Bolognina", "San Donato", "Massarenti", "Murri", "Saragozza", "San Mamolo", "Santa Viola" oppure "",
   "subzone": "zona o via più precisa citata nel messaggio, altrimenti stringa vuota",
   "monthlyPrice": numero intero in euro oppure 0,
   "expensesExcluded": true oppure false,
@@ -301,10 +305,11 @@ Regole:
 - Usa "roommateAds" con roommateType "cerco" se qualcuno cerca un posto letto; usa "offro" se qualcuno offre un posto letto.
 - Estrai la via esatta solo se è scritta nel messaggio. Non inventare indirizzi.
 - Converti i prezzi in numeri senza simbolo €. Se c'è "spese escluse" o "bollette escluse", imposta expensesExcluded a true e expensesAmount se indicato.
-- Converti le date in formato AAAA-MM-GG. Se manca l'anno, usa l'anno prossimo plausibile.
+- Converti le date in formato AAAA-MM-GG usando come riferimento la "Data di oggi" indicata nel messaggio. Se manca l'anno, usa l'anno prossimo plausibile.
 - Non inserire numeri di telefono, email, username o altri contatti personali.
 - Se il messaggio è in inglese o in un'altra lingua, estrai comunque i dati.
-- Se non è indicata una zona tra quelle elencate ma si parla del centro di Bologna, usa "Città Universitaria".
+- Imposta genderPreference a "Solo ragazze" se il testo richiede solo donne, ragazze o studentesse; "Solo ragazzi" se richiede solo uomini, ragazzi o maschi; altrimenti "Indifferente".
+- Scegli "zone" tra le nove zone elencate solo se il messaggio nomina chiaramente quella zona o una via o quartiere che le corrisponde (es. "Centro storico" per "centro", "centro storico", "dentro le mura", "Malpighi", "piazza Maggiore"; "Città Universitaria" per "zona universitaria", "via Zamboni", "via Irnerio"; "Bolognina" per "Bolognina", "stazione"; "San Donato" per "San Donato", "Fiera"; "Massarenti" per "Sant'Orsola", "via Mazzini"; "Murri" per "Murri", "Lunetta Gamberini", "via Nadi"; "Saragozza" per "Saffi"; "San Mamolo"; "Santa Viola" per "zona MAST", "Borgo Panigale"). Se il messaggio cita una zona di Bologna non coperta o è troppo generica, usa "" e riporta il testo originale della zona in "subzone".
 - Se il messaggio non parla di un annuncio immobiliare, restituisci listingType "" e spiega il motivo in notes.`;
 
 function estraiJson(dalTesto) {
@@ -348,7 +353,7 @@ function numeroPulito(valore, massimo = 100000) {
   return Math.round(numero * 100) / 100;
 }
 
-function normalizzaDraft(dati) {
+function normalizzaDraft(dati, opzioni = {}) {
   const d = dati && typeof dati === "object" ? dati : {};
   const tipo = d.listingType === "roommateAds" || d.listingType === "properties"
     ? d.listingType
@@ -362,7 +367,8 @@ function normalizzaDraft(dati) {
   const zoneRaw = testoPulito(d.zone, 60);
   const zonaTrovata =
     ZONE.find((z) => z.toLowerCase() === zoneRaw.toLowerCase()) || "";
-  const zone = zonaTrovata || (tipo ? "Città Universitaria" : "");
+  const zone =
+    zonaTrovata || (tipo && !opzioni.consentiZonaVuota ? "Città Universitaria" : "");
 
   const propertyTypeRaw = testoPulito(d.propertyType, 60);
   const propertyType =
@@ -410,19 +416,20 @@ function normalizzaDraft(dati) {
   };
 }
 
-async function estraiConAI(env, testo) {
+async function estraiConAI(env, testo, opzioni = {}) {
   if (!env.AI) {
     throw new Error("Binding AI non configurato sul Worker.");
   }
 
   let ultimoErrore = null;
+  const contenutoUtente = `${testo}\n\nData di oggi: ${oggiIso()}.`;
 
   for (const modello of MODELLI_AI) {
     try {
       const risultato = await env.AI.run(modello, {
         messages: [
           { role: "system", content: SYSTEM_PROMPT },
-          { role: "user", content: testo },
+          { role: "user", content: contenutoUtente },
         ],
         temperature: 0.1,
         max_tokens: 900,
@@ -437,7 +444,7 @@ async function estraiConAI(env, testo) {
         typeof contenuto === "string" ? estraiJson(contenuto) : contenuto;
 
       if (parsed && typeof parsed === "object") {
-        return { draft: normalizzaDraft(parsed), modello };
+        return { draft: normalizzaDraft(parsed, opzioni), modello };
       }
 
       ultimoErrore = new Error("Risposta AI non valida.");
@@ -451,9 +458,1097 @@ async function estraiConAI(env, testo) {
 }
 
 // ---------------------------------------------------------------------------
+// Import automatico degli annunci dal foglio Google Excel
+// ---------------------------------------------------------------------------
+const SPREADSHEET_ID = "1RxvlPjLFtnRCIkwvVVO8GS68Uxj3sJ6G";
+const COLLEZIONE_PROPERTIES = "properties";
+const COLLEZIONE_ROOMMATES = "roommateAds";
+const STATO_EXCEL_DOC = "excelImport/stato";
+
+const oggiIso = () => new Date().toISOString().slice(0, 10);
+
+const EXCEL_SYSTEM_PROMPT = `Sei un assistente che converte righe di un foglio Excel di annunci immobiliari di Bologna in annunci JSON.
+Ricevi un elenco di righe numerate (RIGA n). Restituisci SOLO un array JSON valido, senza testo prima o dopo e senza markdown, con un oggetto per ogni riga nello stesso ordine.
+Ogni oggetto deve avere le chiavi:
+{
+  "n": numero della riga,
+  "listingType": "properties" oppure "roommateAds",
+  "roommateType": "offro" oppure "cerco" oppure "",
+  "title": "titolo breve e chiaro in italiano",
+  "description": "descrizione dell'annuncio ricavata dalla riga",
+  "zone": una tra "Centro storico", "Città Universitaria", "Bolognina", "San Donato", "Massarenti", "Murri", "Saragozza", "San Mamolo", "Santa Viola" oppure "",
+  "subzone": "via o zona citata nella riga",
+  "monthlyPrice": numero intero o decimale in euro (0 se non indicato),
+  "expensesExcluded": true oppure false,
+  "expensesAmount": numero in euro oppure 0,
+  "deposit": numero in euro oppure 0,
+  "availableFrom": "AAAA-MM-GG" oppure "",
+  "propertyType": una tra "Camera singola", "Camera singola con bagno privato", "Camera doppia", "Camera doppia con bagno privato", "Intero appartamento",
+  "genderPreference": "Solo ragazze", "Solo ragazzi" oppure "Indifferente",
+  "occupationPreference": "Solo studenti", "Solo lavoratori" oppure "Studenti e lavoratori",
+  "durationPreference": una tra "Solo breve termine", "Preferenza breve termine", "Indifferente", "Preferenza lungo termine", "Solo lungo termine",
+  "petsAllowed": true oppure false,
+  "smokersAllowed": true oppure false,
+  "notes": "eventuali dubbi, altrimenti stringa vuota"
+}
+Regole:
+- Usa "roommateAds" con roommateType "offro" per posti letto, posti in doppia, posti in bilocale, posti in tripla.
+- Usa "properties" per camere singole, matrimoniali uso singolo, singole in subentro, camere uso singola, appartamenti interi.
+- propertyType: "Camera doppia" per posti letto o posti in doppia; "Camera singola" per singole, matrimoniali uso singolo e singole in subentro; "Intero appartamento" per appartamenti interi.
+- Prezzo: converti in numero senza simbolo €. "a testa" o "a posto" è il prezzo per persona. "spese escluse", "bollette escluse", "utenze escluse" significano expensesExcluded true con expensesAmount 0 se non indicato; "condominio incluso", "tutto incluso", "spese incluse" significano expensesExcluded false. Se c'è un importo separato per spese o condominio, mettilo in expensesAmount e imposta expensesExcluded true.
+- Disponibilità: converti in AAAA-MM-GG usando la data di oggi indicata nel messaggio ("subito" = data di oggi; "gennaio" = 1 gennaio; "metà gennaio" = 15 gennaio; "1 febbraio" = 1 febbraio dell'anno prossimo se la data è già passata). Se "non indicato" usa la data di oggi.
+- Requisiti: "solo donne", "studentesse", "ragazza" significano genderPreference "Solo ragazze"; "solo maschi", "ragazzi" significano "Solo ragazzi". "studenti" o "studentesse" significano occupationPreference "Solo studenti"; "lavoratori" o "lavoratrici" "Solo lavoratori"; entrambi "Studenti e lavoratori". "no fumatori" significa smokersAllowed false; animali ammessi solo se scritto esplicitamente.
+- zone: scegli una delle nove zone SOLO se la riga nomina chiaramente quella zona, una via o un quartiere che le corrisponde (es. "Centro storico" per "centro", "centro storico", "dentro le mura", "Malpighi", "piazza Maggiore"; "Città Universitaria" per "via Zamboni", "zona universitaria", "via Irnerio"; "Bolognina" per "Bolognina", "stazione", "via della Liberazione"; "San Donato" per "San Donato", "Fiera", "via del Lavoro"; "Massarenti" per "Massarenti", "Sant'Orsola", "via Mazzini"; "Murri" per "Murri", "Lunetta Gamberini", "via Nadi", "Ponte Vecchio"; "Saragozza" per "Saragozza", "Saffi"; "San Mamolo" per "San Mamolo", "via di Barbiano"; "Santa Viola" per "Santa Viola", "zona MAST", "Borgo Panigale"). Se la riga cita una zona di Bologna non coperta o è troppo generica, usa "" e riporta il testo originale della zona in "subzone".
+- subzone: riporta la via e la zona scritte nella riga, senza inventare.
+- Non inserire numeri di telefono, email, username o altri contatti personali.
+- Se una riga non contiene un annuncio immobiliare, restituisci comunque l'oggetto con listingType "" e il motivo in notes.`;
+
+// ---------------------------------------------------------------------------
+// Firestore REST con il token del proprietario del progetto (solo Worker)
+// ---------------------------------------------------------------------------
+let cacheTokenFirestore = null;
+
+async function tokenFirestore(env) {
+  const refresh = env.FIREBASE_REFRESH_TOKEN;
+  const clientId = env.FIREBASE_CLIENT_ID;
+  const clientSecret = env.FIREBASE_CLIENT_SECRET;
+
+  if (!refresh || !clientId || !clientSecret) {
+    throw new Error("Credenziali Firestore non configurate sul Worker.");
+  }
+
+  const adesso = Date.now();
+  if (cacheTokenFirestore && cacheTokenFirestore.scade > adesso + 60000) {
+    return cacheTokenFirestore.token;
+  }
+
+  const risposta = await fetch("https://oauth2.googleapis.com/token", {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({
+      client_id: clientId,
+      client_secret: clientSecret,
+      refresh_token: refresh,
+      grant_type: "refresh_token",
+    }),
+  });
+
+  if (!risposta.ok) {
+    throw new Error(`Token Firestore rifiutato (${risposta.status}).`);
+  }
+
+  const dati = await risposta.json();
+  cacheTokenFirestore = {
+    token: dati.access_token,
+    scade: adesso + (dati.expires_in || 3600) * 1000,
+  };
+  return cacheTokenFirestore.token;
+}
+
+function toValue(value) {
+  if (value === null || value === undefined) return { nullValue: null };
+  if (typeof value === "string") return { stringValue: value };
+  if (typeof value === "boolean") return { booleanValue: value };
+  if (typeof value === "number") {
+    return Number.isInteger(value)
+      ? { integerValue: String(value) }
+      : { doubleValue: value };
+  }
+  if (value instanceof Date) return { timestampValue: value.toISOString() };
+  if (Array.isArray(value)) {
+    return { arrayValue: { values: value.map(toValue) } };
+  }
+  const fields = {};
+  for (const [key, val] of Object.entries(value)) {
+    if (val !== undefined) fields[key] = toValue(val);
+  }
+  return { mapValue: { fields } };
+}
+
+function toFields(object) {
+  const fields = {};
+  for (const [key, value] of Object.entries(object)) {
+    if (value !== undefined) fields[key] = toValue(value);
+  }
+  return fields;
+}
+
+function fromValue(value) {
+  if (!value) return null;
+  if ("nullValue" in value) return null;
+  if ("stringValue" in value) return value.stringValue;
+  if ("booleanValue" in value) return value.booleanValue;
+  if ("integerValue" in value) return Number(value.integerValue);
+  if ("doubleValue" in value) return Number(value.doubleValue);
+  if ("timestampValue" in value) return value.timestampValue;
+  if ("arrayValue" in value) return (value.arrayValue.values || []).map(fromValue);
+  if ("mapValue" in value) return fromFields(value.mapValue.fields || {});
+  return null;
+}
+
+function fromFields(fields) {
+  const object = {};
+  for (const [key, value] of Object.entries(fields || {})) {
+    object[key] = fromValue(value);
+  }
+  return object;
+}
+
+function nomeDocumento(env, path) {
+  return `projects/${PROJECT_ID}/databases/(default)/documents/${path}`;
+}
+
+async function fsQuery(env, collectionId, filtri = [], massimo = 500) {
+  const token = await tokenFirestore(env);
+  const structuredQuery = {
+    from: [{ collectionId }],
+    limit: massimo,
+  };
+
+  if (filtri.length > 0) {
+    structuredQuery.where = {
+      compositeFilter: {
+        op: "AND",
+        filters: filtri.map(([campo, valore]) => ({
+          fieldFilter: {
+            field: { fieldPath: campo },
+            op: "EQUAL",
+            value: { stringValue: valore },
+          },
+        })),
+      },
+    };
+  }
+
+  const risposta = await fetch(`${FIRESTORE_BASE}:runQuery`, {
+    method: "POST",
+    headers: {
+      authorization: `Bearer ${token}`,
+      "content-type": "application/json",
+    },
+    body: JSON.stringify({ structuredQuery }),
+  });
+
+  if (!risposta.ok) {
+    throw new Error(`Firestore runQuery ha risposto ${risposta.status}.`);
+  }
+
+  const righe = await risposta.json();
+  return (Array.isArray(righe) ? righe : [])
+    .filter((riga) => riga.document)
+    .map((riga) => ({
+      id: riga.document.name.split("/").pop(),
+      ...fromFields(riga.document.fields || {}),
+    }));
+}
+
+async function fsCommit(env, writes) {
+  if (writes.length === 0) return;
+
+  const token = await tokenFirestore(env);
+  for (let i = 0; i < writes.length; i += 400) {
+    const gruppo = writes.slice(i, i + 400);
+    const risposta = await fetch(`${FIRESTORE_BASE}:commit`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${token}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ writes: gruppo }),
+    });
+
+    if (!risposta.ok) {
+      const testo = await risposta.text();
+      throw new Error(`Firestore commit non riuscito (${risposta.status}): ${testo.slice(0, 200)}`);
+    }
+  }
+}
+
+async function fsSalvaDocumento(env, path, dati) {
+  const token = await tokenFirestore(env);
+  const risposta = await fetch(`${FIRESTORE_BASE}/${path}`, {
+    method: "PATCH",
+    headers: {
+      authorization: `Bearer ${token}`,
+      "content-type": "application/json",
+    },
+    body: JSON.stringify({ fields: toFields(dati) }),
+  });
+
+  if (!risposta.ok) {
+    const testo = await risposta.text();
+    throw new Error(`Firestore scrittura non riuscita (${risposta.status}): ${testo.slice(0, 200)}`);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Lettura CSV del foglio Google
+// ---------------------------------------------------------------------------
+function parseCsv(testo) {
+  const righe = [];
+  let riga = [];
+  let campo = "";
+  let virgolette = false;
+
+  for (let i = 0; i < testo.length; i += 1) {
+    const c = testo[i];
+    if (virgolette) {
+      if (c === '"') {
+        if (testo[i + 1] === '"') {
+          campo += '"';
+          i += 1;
+        } else {
+          virgolette = false;
+        }
+      } else {
+        campo += c;
+      }
+    } else if (c === '"') {
+      virgolette = true;
+    } else if (c === ",") {
+      riga.push(campo);
+      campo = "";
+    } else if (c === "\n") {
+      riga.push(campo);
+      righe.push(riga);
+      riga = [];
+      campo = "";
+    } else if (c !== "\r") {
+      campo += c;
+    }
+  }
+
+  if (campo.length || riga.length) {
+    riga.push(campo);
+    righe.push(riga);
+  }
+
+  return righe.filter((r) => r.some((v) => String(v).trim() !== ""));
+}
+
+const normalizzaTesto = (valore) =>
+  String(valore || "")
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^a-z0-9 ]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+
+async function scaricaRigheExcel(env) {
+  const id = env.EXCEL_SHEET_ID || SPREADSHEET_ID;
+  const url = `https://docs.google.com/spreadsheets/d/${id}/export?format=csv&_=${Date.now()}`;
+
+  const risposta = await fetch(url, {
+    headers: { "User-Agent": USER_AGENT, Accept: "text/csv,*/*" },
+    redirect: "follow",
+    signal: AbortSignal.timeout(20000),
+  });
+
+  if (!risposta.ok) {
+    throw new Error(`Foglio Excel non scaricabile (${risposta.status}).`);
+  }
+
+  const testo = await risposta.text();
+  if (!testo.trim() || /^\s*</.test(testo)) {
+    throw new Error("Il foglio Excel non è pubblico o non è leggibile come CSV.");
+  }
+
+  const matrice = parseCsv(testo);
+  if (matrice.length === 0) return [];
+
+  const intestazioni = matrice[0].map(normalizzaTesto);
+  const indice = (...nomi) =>
+    intestazioni.findIndex((h) => nomi.some((nome) => h.includes(nome)));
+
+  const colonne = {
+    tipo: indice("tipo"),
+    zona: indice("zona"),
+    prezzo: indice("prezzo"),
+    disponibilita: indice("disponibil"),
+    requisiti: indice("requisit"),
+    riassunto: indice("riassunto"),
+    link: indice("link"),
+    fonte: indice("fonte"),
+  };
+
+  const leggi = (riga, chiave, fallback) => {
+    const i = colonne[chiave] >= 0 ? colonne[chiave] : fallback;
+    return i >= 0 ? String(riga[i] ?? "").trim() : "";
+  };
+
+  return matrice
+    .slice(1)
+    .map((riga) => ({
+      tipo: leggi(riga, "tipo", 1),
+      zona: leggi(riga, "zona", 2),
+      prezzo: leggi(riga, "prezzo", 3),
+      disponibilita: leggi(riga, "disponibilita", 4),
+      requisiti: leggi(riga, "requisiti", 5),
+      riassunto: leggi(riga, "riassunto", 6),
+      link: leggi(riga, "link", 7),
+      fonte: leggi(riga, "fonte", 8),
+    }))
+    .filter((r) => r.tipo || r.link || r.riassunto || r.zona);
+}
+
+function testoRigaExcel(riga) {
+  return [
+    riga.tipo && `Tipo: ${riga.tipo}`,
+    riga.zona && `Zona: ${riga.zona}`,
+    riga.prezzo && `Prezzo: ${riga.prezzo}`,
+    riga.disponibilita && `Disponibilità: ${riga.disponibilita}`,
+    riga.requisiti && `Requisiti: ${riga.requisiti}`,
+    riga.riassunto && `Riassunto: ${riga.riassunto}`,
+  ]
+    .filter(Boolean)
+    .join("\n");
+}
+
+const MESI = {
+  gennaio: 1,
+  febbraio: 2,
+  marzo: 3,
+  aprile: 4,
+  maggio: 5,
+  giugno: 6,
+  luglio: 7,
+  agosto: 8,
+  settembre: 9,
+  ottobre: 10,
+  novembre: 11,
+  dicembre: 12,
+};
+
+function numeroIt(testo) {
+  const m = String(testo || "").match(/\d[\d.,]*/);
+  if (!m) return 0;
+
+  let s = m[0].replace(/[.,]+$/, "");
+  if (s.includes(",")) {
+    // Virgola decimale all'italiana: 1.200,50 -> 1200.50
+    s = s.replace(/\./g, "").replace(",", ".");
+  } else if (/^\d{1,3}(\.\d{3})+$/.test(s)) {
+    // Punto come separatore delle migliaia: 1.200 -> 1200
+    s = s.replace(/\./g, "");
+  }
+
+  const n = Number(s);
+  return Number.isFinite(n) ? n : 0;
+}
+
+function dataDaTesto(testo) {
+  const t = normalizzaTesto(testo);
+  if (!t || /non indicato|non specificato|subito|immediat/.test(t)) {
+    return oggiIso();
+  }
+
+  for (const [nome, mese] of Object.entries(MESI)) {
+    if (!t.includes(nome)) continue;
+
+    let giorno = 1;
+    const gm = t.match(new RegExp(`\\b(\\d{1,2})\\s+${nome}`));
+    if (gm) giorno = Number(gm[1]);
+    else if (t.includes("meta")) giorno = 15;
+    giorno = Math.min(31, Math.max(1, giorno));
+
+    const oggi = new Date();
+    const annoOggi = oggi.getUTCFullYear();
+    const meseOggi = oggi.getUTCMonth();
+    const giornoOggi = oggi.getUTCDate();
+    let anno = annoOggi;
+    if (mese - 1 < meseOggi || (mese - 1 === meseOggi && giorno < giornoOggi)) {
+      anno += 1;
+    }
+
+    return `${anno}-${String(mese).padStart(2, "0")}-${String(giorno).padStart(2, "0")}`;
+  }
+
+  return oggiIso();
+}
+
+function tipoDaRiga(riga) {
+  return /posto|posti/.test(normalizzaTesto(riga.tipo))
+    ? COLLEZIONE_ROOMMATES
+    : COLLEZIONE_PROPERTIES;
+}
+
+const ZONE_RIGA = [
+  ["Città Universitaria", ["universitaria", "zamboni", "piazza verdi", "oberdan", "irnerio", "via todaro"]],
+  ["Bolognina", ["bolognina", "jacopo della quercia", "beverara", "ferrarese", "piazza dell unita", "della liberazione", "serlio"]],
+  ["San Donato", ["san donato", "fiera", "via del lavoro"]],
+  ["Murri", ["murri", "cilea", "lunetta gamberini", "via nadi", "casanova", "ponte vecchio", "via lombardia", "mezzofanti"]],
+  ["Massarenti", ["massarenti", "sant orsola", "via alberti", "mazzini", "agnesi"]],
+  ["Saragozza", ["saragozza", "saffi", "zucchi", "roncati", "guerrini", "turati", "montenero"]],
+  ["San Mamolo", ["san mamolo", "aldini", "barbiano"]],
+  ["Santa Viola", ["santa viola", "zona mast", "menganti", "triumvirato", "borgo panigale"]],
+  ["Centro storico", ["centro", "dentro le mura", "malpighi", "fontanina", "san felice", "strada maggiore", "milazzo", "minzoni", "castiglione", "giardini margherita"]],
+];
+
+function zonaDaTesto(testo) {
+  const t = normalizzaTesto(testo);
+  for (const [zona, chiavi] of ZONE_RIGA) {
+    if (chiavi.some((chiave) => t.includes(chiave))) return zona;
+  }
+  return "";
+}
+
+// Conversione di riserva, usata quando l'AI non è disponibile (es. quota
+// giornaliera esaurita) o non restituisce la riga. I campi seguono lo
+// stesso schema dell'estrazione AI.
+function draftDaRigaExcel(riga) {
+  const tipoTesto = normalizzaTesto(riga.tipo);
+  const prezzoTesto = String(riga.prezzo || "");
+  const prezzo = /non indicato/i.test(prezzoTesto) ? 0 : numeroIt(prezzoTesto);
+  const speseMatch = prezzoTesto.match(/\+\s*(?:circa\s*)?(\d+(?:[.,]\d+)?)\s*€/);
+  const speseEscluse =
+    Boolean(speseMatch) ||
+    /\+|esclus|bollette|utenze|non inclus/i.test(prezzoTesto);
+  const requisiti = normalizzaTesto(riga.requisiti);
+  const riassunto = normalizzaTesto(riga.riassunto);
+
+  let propertyType = "Camera singola";
+  if (/doppia|posto letto|bilocale|tripla|posto in/.test(tipoTesto)) {
+    propertyType = "Camera doppia";
+  } else if (/matrimoniale|singola|singole/.test(tipoTesto)) {
+    propertyType = "Camera singola";
+  } else if (/appartamento|intero|monolocale|bilocale|trilocale|quadrilocale/.test(tipoTesto)) {
+    propertyType = "Intero appartamento";
+  }
+
+  let genderPreference = "Indifferente";
+  if (/solo donne|studentess|ragazza|solo ragazze/.test(requisiti)) {
+    genderPreference = "Solo ragazze";
+  } else if (/solo maschi|solo ragazzi|ragazzi|\buomo\b|\buomini\b/.test(requisiti)) {
+    genderPreference = "Solo ragazzi";
+  }
+
+  let occupationPreference = "Studenti e lavoratori";
+  const studenti = /student/.test(requisiti);
+  const lavoratori = /lavorator/.test(requisiti);
+  if (studenti && !lavoratori) occupationPreference = "Solo studenti";
+  else if (!studenti && lavoratori) occupationPreference = "Solo lavoratori";
+
+  const zone = zonaDaTesto(`${riga.zona || ""} ${riga.riassunto || ""}`);
+  const titleBase = String(riga.tipo || "Annuncio").trim();
+  const title = `${titleBase.charAt(0).toUpperCase()}${titleBase.slice(1)}${
+    riga.zona ? ` – ${riga.zona}` : ""
+  }`.slice(0, 100);
+  const descrizione = [
+    riga.riassunto,
+    riga.requisiti && riga.requisiti.toLowerCase() !== "non indicato"
+      ? `Requisiti: ${riga.requisiti}`
+      : "",
+  ]
+    .filter(Boolean)
+    .join(" ")
+    .slice(0, 2000);
+  const tipo = tipoDaRiga(riga);
+
+  return {
+    listingType: tipo,
+    roommateType: tipo === COLLEZIONE_ROOMMATES ? "offro" : "",
+    title,
+    description: descrizione || riga.riassunto || title,
+    zone,
+    subzone: (riga.zona || "").slice(0, 120),
+    monthlyPrice: prezzo,
+    expensesExcluded: speseEscluse,
+    expensesAmount: speseMatch ? numeroIt(speseMatch[1]) : 0,
+    deposit: 0,
+    availableFrom: dataDaTesto(riga.disponibilita),
+    propertyType,
+    genderPreference,
+    occupationPreference,
+    durationPreference: "Indifferente",
+    petsAllowed:
+      /animal/.test(riassunto) && !/no animal|senza animal|non ammett/.test(riassunto),
+    smokersAllowed: /fumator.*ammess|fumatori ok/.test(requisiti),
+    notes: "",
+  };
+}
+
+async function hashRigaExcel(riga) {
+  const base = [
+    "v2",
+    riga.tipo,
+    riga.zona,
+    riga.prezzo,
+    riga.disponibilita,
+    riga.requisiti,
+    riga.riassunto,
+    riga.link,
+    riga.fonte,
+  ]
+    .join("|")
+    .toLowerCase();
+  const hash = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(base)
+  );
+  return [...new Uint8Array(hash)]
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("")
+    .slice(0, 24);
+}
+
+function estraiOggettiJson(dalTesto) {
+  const grezzo = String(dalTesto || "");
+  const testo = grezzo
+    .replace(/^```(?:json)?\s*/i, "")
+    .replace(/\s*```$/i, "")
+    .trim();
+  const risultati = [];
+
+  const raccogli = (valore) => {
+    if (Array.isArray(valore)) {
+      valore.forEach((v) => {
+        if (v && typeof v === "object" && !Array.isArray(v)) risultati.push(v);
+      });
+      return risultati.length > 0;
+    }
+    if (valore && typeof valore === "object") {
+      const lista = Object.values(valore).find((v) => Array.isArray(v));
+      if (lista) {
+        lista.forEach((v) => {
+          if (v && typeof v === "object" && !Array.isArray(v)) risultati.push(v);
+        });
+        return risultati.length > 0;
+      }
+      if ("listingType" in valore || "n" in valore) {
+        risultati.push(valore);
+        return true;
+      }
+    }
+    return false;
+  };
+
+  try {
+    if (raccogli(JSON.parse(testo))) return risultati;
+  } catch {
+    // continua con gli altri metodi
+  }
+
+  const inizioArr = testo.indexOf("[");
+  const fineArr = testo.lastIndexOf("]");
+  if (inizioArr >= 0 && fineArr > inizioArr) {
+    try {
+      if (raccogli(JSON.parse(testo.slice(inizioArr, fineArr + 1)))) {
+        return risultati;
+      }
+    } catch {
+      // continua con gli oggetti singoli
+    }
+  }
+
+  // Estrae i singoli oggetti {...} contando le parentesi.
+  risultati.length = 0;
+  let profondita = 0;
+  let inizio = -1;
+  let inStringa = false;
+  let escape = false;
+
+  for (let i = 0; i < testo.length; i += 1) {
+    const c = testo[i];
+    if (inStringa) {
+      if (escape) escape = false;
+      else if (c === "\\") escape = true;
+      else if (c === '"') inStringa = false;
+      continue;
+    }
+    if (c === '"') {
+      inStringa = true;
+      continue;
+    }
+    if (c === "{") {
+      if (profondita === 0) inizio = i;
+      profondita += 1;
+    } else if (c === "}") {
+      profondita -= 1;
+      if (profondita === 0 && inizio >= 0) {
+        try {
+          const obj = JSON.parse(testo.slice(inizio, i + 1));
+          if (obj && typeof obj === "object" && !Array.isArray(obj)) {
+            risultati.push(obj);
+          }
+        } catch {
+          // oggetto non valido
+        }
+        inizio = -1;
+      }
+    }
+  }
+
+  return risultati;
+}
+
+async function estraiExcelConAI(env, gruppo) {
+  if (!env.AI) {
+    throw new Error("Binding AI non configurato sul Worker.");
+  }
+
+  const contenuto = gruppo.map((r) => `RIGA ${r.n}\n${r.testo}`).join("\n\n");
+
+  for (const modello of MODELLI_AI) {
+    try {
+      const risultato = await env.AI.run(modello, {
+        messages: [
+          { role: "system", content: EXCEL_SYSTEM_PROMPT },
+          {
+            role: "user",
+            content: `Data di oggi: ${oggiIso()}.\n\n${contenuto}`,
+          },
+        ],
+        temperature: 0.1,
+        max_tokens: 2600,
+      });
+
+      const risposta =
+        risultato?.response ??
+        risultato?.choices?.[0]?.message?.content ??
+        risultato;
+
+      const oggetti = estraiOggettiJson(risposta);
+      if (oggetti.length === 0) continue;
+
+      const perNumero = new Map();
+      oggetti.forEach((item, i) => {
+        const n = Number(item.n);
+        const chiave = Number.isFinite(n) ? n : gruppo[i]?.n;
+        if (chiave !== undefined) perNumero.set(chiave, item);
+      });
+
+      if (perNumero.size > 0) {
+        return { perNumero, modello };
+      }
+    } catch (errore) {
+      const messaggio = errore?.message || String(errore);
+      console.warn(`Modello ${modello} non disponibile per Excel:`, messaggio);
+      // Quota esaurita, troppe richieste o modello non disponibile:
+      // inutile provare altri modelli o altre righe.
+      if (/allocation|subrequests|deprecated/i.test(messaggio)) {
+        const definitivo = new Error(messaggio);
+        definitivo.definitivo = true;
+        throw definitivo;
+      }
+    }
+  }
+
+  return null;
+}
+
+function linkCompleto(link) {
+  const pulito = String(link || "").trim();
+  if (!pulito) return "";
+  return /^https?:\/\//i.test(pulito) ? pulito : `https://${pulito}`;
+}
+
+function linkNormalizzato(link) {
+  const completo = linkCompleto(link);
+  if (!completo) return "";
+  try {
+    const url = new URL(completo);
+    return `${url.hostname.toLowerCase()}${url.pathname.replace(/\/+$/, "")}`.toLowerCase();
+  } catch {
+    return completo.toLowerCase();
+  }
+}
+
+async function chiaveExcel(riga) {
+  const link = linkNormalizzato(riga.link);
+  const base =
+    link ||
+    [riga.tipo, riga.zona, riga.prezzo, riga.disponibilita, riga.riassunto]
+      .join("|")
+      .toLowerCase();
+
+  const hash = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(base)
+  );
+  const hex = [...new Uint8Array(hash)]
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+  return hex.slice(0, 24);
+}
+
+function idCasuale() {
+  return [...crypto.getRandomValues(new Uint8Array(12))]
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+}
+
+const generaPublicId = () => Math.floor(1000 + Math.random() * 9000);
+
+function datiAnnuncioExcel(riga, draft, chiave, hash) {
+  const tipo = tipoDaRiga(riga);
+  const prezzo = Number(draft.monthlyPrice) || 0;
+  if (!(prezzo > 0)) {
+    return { errore: "Prezzo non indicato" };
+  }
+
+  const cerco = tipo === COLLEZIONE_ROOMMATES && draft.roommateType === "cerco";
+  const propertyType = draft.propertyType || "Camera singola";
+  const title = (
+    draft.title ||
+    `${riga.tipo || "Annuncio"}${riga.zona ? ` – ${riga.zona}` : ""}`
+  ).slice(0, 100);
+  const description = (
+    draft.description ||
+    riga.riassunto ||
+    title
+  ).slice(0, 2000);
+  const zone = ZONE.includes(draft.zone) ? draft.zone : "";
+  const subzone = (draft.subzone || (zone ? "" : riga.zona) || "").slice(0, 120);
+
+  const dati = {
+    title,
+    description,
+    monthlyPrice: prezzo,
+    expensesExcluded: cerco ? false : draft.expensesExcluded === true,
+    expensesAmount:
+      !cerco && draft.expensesExcluded ? Number(draft.expensesAmount || 0) : 0,
+    deposit: 0,
+    availableFrom: /^\d{4}-\d{2}-\d{2}$/.test(draft.availableFrom || "")
+      ? draft.availableFrom
+      : oggiIso(),
+    zone,
+    subzone,
+    propertyType,
+    genderPreference: draft.genderPreference || "Indifferente",
+    occupationPreference:
+      draft.occupationPreference || "Studenti e lavoratori",
+    durationPreference: draft.durationPreference || "Indifferente",
+    petsAllowed: draft.petsAllowed === true,
+    smokersAllowed: draft.smokersAllowed === true,
+    contactInApp: false,
+    photos: [],
+    ownerId: "",
+    guest: false,
+    source: "excel",
+    sourceUrl: linkCompleto(riga.link),
+    sourceName: (riga.fonte || "").slice(0, 120),
+    excelKey: chiave,
+    excelRowHash: hash,
+  };
+
+  if (tipo === COLLEZIONE_ROOMMATES) {
+    dati.roommateType = cerco ? "cerco" : "offro";
+    dati.propertyTypes = [propertyType];
+    if (cerco) {
+      dati.selfInfo = {
+        gender: "",
+        occupation: "",
+        smoker: false,
+        pets: false,
+      };
+      dati.hiddenFields = ["gender", "occupation", "smoker", "pets"];
+    }
+  }
+
+  return { tipo, dati };
+}
+
+const CAMPI_CONFRONTO = [
+  "title",
+  "description",
+  "monthlyPrice",
+  "expensesExcluded",
+  "expensesAmount",
+  "availableFrom",
+  "zone",
+  "subzone",
+  "propertyType",
+  "genderPreference",
+  "occupationPreference",
+  "durationPreference",
+  "petsAllowed",
+  "smokersAllowed",
+  "sourceUrl",
+  "sourceName",
+];
+
+async function eseguiImportExcel(env, trigger) {
+  const inizio = Date.now();
+  const adesso = new Date();
+  const stato = {
+    lastRunAt: adesso,
+    trigger,
+    esito: "ok",
+    errore: "",
+    righe: 0,
+    creati: 0,
+    aggiornati: 0,
+    invariati: 0,
+    saltati: 0,
+    conAI: 0,
+    fallback: 0,
+    problemi: [],
+    modello: "",
+    totaleExcel: 0,
+    durataMs: 0,
+  };
+
+  try {
+    const righe = (await scaricaRigheExcel(env)).map((r, i) => ({
+      ...r,
+      n: i + 1,
+    }));
+    stato.righe = righe.length;
+
+    if (righe.length === 0) {
+      throw new Error("Il foglio Excel non contiene annunci.");
+    }
+
+    const esistenti = new Map();
+    for (const collezione of [COLLEZIONE_PROPERTIES, COLLEZIONE_ROOMMATES]) {
+      const documenti = await fsQuery(env, collezione, [["source", "excel"]], 500);
+      documenti.forEach((doc) => {
+        if (doc.excelKey) esistenti.set(doc.excelKey, { ...doc, _tipo: collezione });
+      });
+    }
+
+    // Per ogni riga: chiave (dal link), impronta del contenuto e tipo atteso.
+    // Una riga già pubblicata e non cambiata non richiede nessuna AI.
+    const lavori = [];
+    for (const riga of righe) {
+      const chiave = await chiaveExcel(riga);
+      const hash = await hashRigaExcel(riga);
+      const tipoAtteso = tipoDaRiga(riga);
+      const esistente = esistenti.get(chiave) || null;
+      const prezzoMancante =
+        !esistente &&
+        (/non indicato/i.test(riga.prezzo || "") || !(numeroIt(riga.prezzo) > 0));
+      const daElaborare =
+        !prezzoMancante &&
+        (!esistente ||
+          esistente.excelRowHash !== hash ||
+          esistente._tipo !== tipoAtteso);
+      lavori.push({ riga, chiave, hash, esistente, daElaborare, prezzoMancante });
+    }
+
+    // Estrazione AI a gruppi di 4 righe solo per le righe nuove o cambiate.
+    // Se l'AI non è disponibile si usa la conversione di riserva.
+    const bozze = new Map();
+    let aiBloccato = false;
+    const daEstrarre = lavori.filter((l) => l.daElaborare);
+    const DIM_GRUPPO = 4;
+
+    for (let i = 0; i < daEstrarre.length; i += DIM_GRUPPO) {
+      const gruppoLavori = daEstrarre.slice(i, i + DIM_GRUPPO);
+
+      if (!aiBloccato) {
+        const gruppo = gruppoLavori.map((l) => ({
+          n: l.riga.n,
+          testo: testoRigaExcel(l.riga),
+        }));
+
+        let batch = null;
+        try {
+          batch = await estraiExcelConAI(env, gruppo);
+        } catch (errore) {
+          console.warn("Estrazione Excel con AI non riuscita:", errore.message);
+          if (errore?.definitivo) aiBloccato = true;
+        }
+
+        if (batch) {
+          stato.modello = batch.modello;
+          gruppoLavori.forEach((l) => {
+            const item = batch.perNumero.get(l.riga.n);
+            if (!item) return;
+            bozze.set(l.riga.n, {
+              draft: normalizzaDraft(item, { consentiZonaVuota: true }),
+              ai: true,
+            });
+          });
+        }
+      }
+
+      gruppoLavori.forEach((l) => {
+        if (!bozze.has(l.riga.n)) {
+          bozze.set(l.riga.n, { draft: draftDaRigaExcel(l.riga), ai: false });
+        }
+      });
+    }
+
+    const writes = [];
+    let creati = 0;
+    let aggiornati = 0;
+    let invariati = 0;
+    let saltati = 0;
+
+    for (const lavoro of lavori) {
+      const { riga, chiave, hash, esistente, daElaborare, prezzoMancante } = lavoro;
+
+      if (prezzoMancante) {
+        saltati += 1;
+        stato.problemi.push({
+          n: riga.n,
+          titolo: riga.tipo || "Riga",
+          motivo: "Prezzo non indicato",
+        });
+        continue;
+      }
+
+      if (!daElaborare) {
+        invariati += 1;
+        continue;
+      }
+
+      const b = bozze.get(riga.n);
+      if (!b) {
+        saltati += 1;
+        stato.problemi.push({
+          n: riga.n,
+          titolo: riga.tipo || "Riga",
+          motivo: "Estrazione non riuscita",
+        });
+        continue;
+      }
+
+      if (b.ai) stato.conAI += 1;
+      else stato.fallback += 1;
+
+      const risultato = datiAnnuncioExcel(riga, b.draft, chiave, hash);
+      if (risultato.errore) {
+        saltati += 1;
+        stato.problemi.push({
+          n: riga.n,
+          titolo: riga.tipo || "Riga",
+          motivo: risultato.errore,
+        });
+        continue;
+      }
+
+      const { tipo, dati } = risultato;
+
+      if (esistente && esistente._tipo !== tipo) {
+        // Sposta l'annuncio nella collezione corretta mantenendo i dati.
+        writes.push({
+          delete: nomeDocumento(env, `${esistente._tipo}/${esistente.id}`),
+        });
+        const spostato = {
+          ...dati,
+          publicId: esistente.publicId || generaPublicId(),
+          status: esistente.status || "active",
+          verified: esistente.verified === true,
+          reportsCount: esistente.reportsCount || 0,
+          likes: esistente.likes || 0,
+          dislikes: esistente.dislikes || 0,
+          createdAt: esistente.createdAt ? new Date(esistente.createdAt) : adesso,
+          importedAt: esistente.importedAt ? new Date(esistente.importedAt) : adesso,
+          updatedAt: adesso,
+        };
+        writes.push({
+          update: {
+            name: nomeDocumento(env, `${tipo}/${esistente.id}`),
+            fields: toFields(spostato),
+          },
+        });
+        esistenti.set(chiave, { ...spostato, id: esistente.id, _tipo: tipo });
+        aggiornati += 1;
+        continue;
+      }
+
+      if (esistente) {
+        const modifiche = {};
+        CAMPI_CONFRONTO.forEach((campo) => {
+          if (esistente[campo] !== dati[campo]) modifiche[campo] = dati[campo];
+        });
+
+        const semantiche = Object.keys(modifiche).length > 0;
+        modifiche.excelRowHash = hash;
+        if (semantiche) modifiche.updatedAt = adesso;
+
+        writes.push({
+          update: {
+            name: nomeDocumento(env, `${tipo}/${esistente.id}`),
+            fields: toFields(modifiche),
+          },
+          updateMask: { fieldPaths: Object.keys(modifiche) },
+        });
+        esistenti.set(chiave, { ...esistente, ...modifiche });
+        if (semantiche) aggiornati += 1;
+        else invariati += 1;
+        continue;
+      }
+
+      const nuovoId = idCasuale();
+      const completo = {
+        ...dati,
+        publicId: generaPublicId(),
+        status: "active",
+        verified: false,
+        reportsCount: 0,
+        likes: 0,
+        dislikes: 0,
+        createdAt: adesso,
+        importedAt: adesso,
+        updatedAt: adesso,
+      };
+
+      writes.push({
+        update: {
+          name: nomeDocumento(env, `${tipo}/${nuovoId}`),
+          fields: toFields(completo),
+        },
+        currentDocument: { exists: false },
+      });
+      esistenti.set(chiave, { ...completo, id: nuovoId, _tipo: tipo });
+      creati += 1;
+    }
+
+    await fsCommit(env, writes);
+
+    stato.creati = creati;
+    stato.aggiornati = aggiornati;
+    stato.invariati = invariati;
+    stato.saltati = saltati;
+    stato.problemi = stato.problemi.slice(0, 40);
+    stato.totaleExcel = esistenti.size;
+    stato.durataMs = Date.now() - inizio;
+  } catch (errore) {
+    console.error("Import Excel non riuscito:", errore);
+    stato.esito = "errore";
+    stato.errore = errore.message || "Import non riuscito";
+    stato.durataMs = Date.now() - inizio;
+  }
+
+  try {
+    await fsSalvaDocumento(env, STATO_EXCEL_DOC, stato);
+  } catch (errore) {
+    console.error("Stato import Excel non salvato:", errore);
+  }
+
+  return stato;
+}
+
+// ---------------------------------------------------------------------------
 // Handler HTTP
 // ---------------------------------------------------------------------------
 export default {
+  async scheduled(event, env) {
+    const cron = event?.cron || "";
+    const prova = cron === "* * * * *";
+    let oraRoma = -1;
+    try {
+      oraRoma = Number(
+        new Intl.DateTimeFormat("it-IT", {
+          timeZone: "Europe/Rome",
+          hour: "2-digit",
+          hour12: false,
+        }).format(new Date())
+      );
+    } catch {
+      oraRoma = new Date().getUTCHours() + 1;
+    }
+
+    // Il cron gira due volte (ora solare e legale): esegue solo alle 7 ora italiana.
+    if (!prova && oraRoma !== 7) return;
+
+    await eseguiImportExcel(env, prova ? "prova" : "cron");
+  },
+
   async fetch(request, env) {
     const url = new URL(request.url);
 
@@ -473,7 +1568,13 @@ export default {
     if (url.pathname === "/") {
       return rispostaJson({
         service: "Affitto Bologna — mappa admin",
-        endpoints: ["/health", "/api/geocode", "/api/estrai", "/api/estrai-ospite"],
+        endpoints: [
+          "/health",
+          "/api/geocode",
+          "/api/estrai",
+          "/api/estrai-ospite",
+          "/api/excel/importa",
+        ],
       });
     }
 
@@ -585,6 +1686,27 @@ export default {
       } catch (errore) {
         return rispostaJson(
           { ok: false, error: `Estrazione AI non riuscita: ${errore.message}` },
+          502
+        );
+      }
+    }
+
+    if (url.pathname === "/api/excel/importa" && request.method === "POST") {
+      const admin = await verificaAdmin(request, env);
+      if (admin.errore) return admin.errore;
+
+      try {
+        const stato = await eseguiImportExcel(env, "manuale");
+        if (stato.esito !== "ok") {
+          return rispostaJson(
+            { ok: false, error: stato.errore || "Import non riuscito.", stato },
+            502
+          );
+        }
+        return rispostaJson({ ok: true, stato });
+      } catch (errore) {
+        return rispostaJson(
+          { ok: false, error: `Import non riuscito: ${errore.message}` },
           502
         );
       }

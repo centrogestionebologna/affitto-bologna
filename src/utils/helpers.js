@@ -1,10 +1,19 @@
-export const ZONE = [
-  "Città Universitaria",
-  "Bolognina",
-  "Massarenti",
-  "Murri",
-  "Saragozza",
+// Zone della mappa pubblica: colore e centro usato per i pin.
+// I confini sono i poligoni ufficiali del Comune di Bologna
+// (file zonePoligoni.json), raggruppati in queste zone.
+export const ZONE_MAPPA = [
+  { nome: "Centro storico", centro: [44.4935, 11.3435], colore: "#e11d48" },
+  { nome: "Città Universitaria", centro: [44.4975, 11.3495], colore: "#2563eb" },
+  { nome: "Bolognina", centro: [44.5135, 11.3435], colore: "#7c3aed" },
+  { nome: "San Donato", centro: [44.506, 11.365], colore: "#0891b2" },
+  { nome: "Massarenti", centro: [44.4895, 11.372], colore: "#ea580c" },
+  { nome: "Murri", centro: [44.478, 11.37], colore: "#84cc16" },
+  { nome: "Saragozza", centro: [44.4925, 11.323], colore: "#15803d" },
+  { nome: "San Mamolo", centro: [44.4835, 11.338], colore: "#0f766e" },
+  { nome: "Santa Viola", centro: [44.506, 11.301], colore: "#c026d3" },
 ];
+
+export const ZONE = ZONE_MAPPA.map((z) => z.nome);
 
 export const TIPOLOGIE = [
   "Camera singola",

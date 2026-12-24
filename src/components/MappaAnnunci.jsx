@@ -1,21 +1,23 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 
-import { ROOMMATES, percorsoDettaglio, totaleMensile } from "../utils/helpers";
+import {
+  ROOMMATES,
+  ZONE_MAPPA,
+  percorsoDettaglio,
+  totaleMensile,
+} from "../utils/helpers";
+import POLIGONI_ZONE from "../utils/zonePoligoni.json";
 
 const BOLOGNA = [44.4949, 11.3426];
 
-// Posizioni approssimative delle zone di Bologna. Servono solo a mostrare
-// gli annunci sulla mappa pubblica senza rivelare l'indirizzo esatto,
-// che resta visibile solo agli amministratori.
-const CENTRI_ZONA = {
-  "Città Universitaria": [44.4968, 11.3478],
-  Bolognina: [44.5095, 11.3445],
-  Massarenti: [44.4875, 11.3735],
-  Murri: [44.4765, 11.3575],
-  Saragozza: [44.4875, 11.317],
-};
+// Inquadratura iniziale sulla parte centrale di Bologna.
+const LIMITI_MAPPA = L.latLngBounds([44.463, 11.284], [44.526, 11.393]);
+
+const ZONA_PER_NOME = Object.fromEntries(
+  ZONE_MAPPA.map((z) => [z.nome, z])
+);
 
 function prezzoAnnuncio(a, tipo) {
   if (tipo === ROOMMATES && a.roommateType === "cerco") {
@@ -28,6 +30,17 @@ function MappaAnnunci({ annunci = [], tipo }) {
   const divRef = useRef(null);
   const mappaRef = useRef(null);
   const gruppoRef = useRef(null);
+  const [senzaAperto, setSenzaAperto] = useState(false);
+
+  // Annunci senza una posizione valida tra le zone della mappa.
+  const senzaPosizione = annunci.filter((a) => !ZONA_PER_NOME[a.zone]);
+
+  const conteggi = {};
+  annunci.forEach((a) => {
+    if (ZONA_PER_NOME[a.zone]) {
+      conteggi[a.zone] = (conteggi[a.zone] || 0) + 1;
+    }
+  });
 
   useEffect(() => {
     const div = divRef.current;
@@ -35,7 +48,7 @@ function MappaAnnunci({ annunci = [], tipo }) {
 
     const mappa = L.map(div, {
       center: BOLOGNA,
-      zoom: 13,
+      zoom: 12,
       zoomControl: true,
       scrollWheelZoom: false,
     });
@@ -46,12 +59,38 @@ function MappaAnnunci({ annunci = [], tipo }) {
         '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap</a>',
     }).addTo(mappa);
 
+    // Zone colorate con i confini reali e colore trasparente,
+    // così la mappa sottostante resta leggibile.
+    ZONE_MAPPA.forEach((z) => {
+      const anelli = POLIGONI_ZONE[z.nome] || [];
+      anelli.forEach((anello) => {
+        L.polygon(anello, {
+          color: z.colore,
+          weight: 2,
+          opacity: 0.85,
+          fillColor: z.colore,
+          fillOpacity: 0.24,
+          className: "mappa-zona",
+        })
+          .bindTooltip(z.nome, {
+            className: "mappa-zona-etichetta",
+            sticky: true,
+            direction: "top",
+          })
+          .addTo(mappa);
+      });
+    });
+
     const gruppo = L.layerGroup().addTo(mappa);
     mappaRef.current = mappa;
     gruppoRef.current = gruppo;
 
-    const timer = window.setTimeout(() => mappa.invalidateSize(), 150);
-    const timer2 = window.setTimeout(() => mappa.invalidateSize(), 600);
+    const adatta = () => {
+      mappa.invalidateSize();
+      mappa.fitBounds(LIMITI_MAPPA, { padding: [6, 6], maxZoom: 13 });
+    };
+    const timer = window.setTimeout(adatta, 150);
+    const timer2 = window.setTimeout(adatta, 600);
 
     return () => {
       window.clearTimeout(timer);
@@ -70,14 +109,14 @@ function MappaAnnunci({ annunci = [], tipo }) {
 
     const perZona = {};
     annunci.forEach((a) => {
-      if (CENTRI_ZONA[a.zone]) {
+      if (ZONA_PER_NOME[a.zone]) {
         if (!perZona[a.zone]) perZona[a.zone] = [];
         perZona[a.zone].push(a);
       }
     });
 
     Object.entries(perZona).forEach(([zona, lista]) => {
-      const [latBase, lngBase] = CENTRI_ZONA[zona];
+      const [latBase, lngBase] = ZONA_PER_NOME[zona].centro;
 
       lista.forEach((a, i) => {
         // Distribuisce i pin della stessa zona a spirale per non sovrapporli.
@@ -130,7 +169,76 @@ function MappaAnnunci({ annunci = [], tipo }) {
         Posizioni approssimative per zona. L&apos;indirizzo esatto è visibile
         solo agli amministratori.
       </p>
-      <div className="mappa-pubblica__canvas" ref={divRef} />
+      <div className="mappa-pubblica__canvas-wrap">
+        <div className="mappa-pubblica__canvas" ref={divRef} />
+
+        {senzaPosizione.length > 0 && (
+          <div className="mappa-pubblica__senza">
+            {senzaAperto && (
+              <div
+                className="mappa-pubblica__senza-popup"
+                role="dialog"
+                aria-label="Annunci senza posizione"
+              >
+                <div className="mappa-pubblica__senza-testa">
+                  <strong>Annunci senza posizione</strong>
+                  <button
+                    type="button"
+                    onClick={() => setSenzaAperto(false)}
+                    aria-label="Chiudi elenco"
+                  >
+                    ✕
+                  </button>
+                </div>
+                <ul className="mappa-pubblica__senza-lista">
+                  {senzaPosizione.map((a) => (
+                    <li key={a.id}>
+                      <a
+                        href={percorsoDettaglio(tipo, a.id)}
+                        target="_blank"
+                        rel="noreferrer"
+                      >
+                        <strong>{a.title || "Annuncio"}</strong>
+                        <span>{prezzoAnnuncio(a, tipo)}</span>
+                        <span>
+                          📍 {a.subzone || a.zone || "Zona non indicata"}
+                        </span>
+                      </a>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
+            <button
+              type="button"
+              className="mappa-pubblica__senza-bottone"
+              onClick={() => setSenzaAperto((v) => !v)}
+              aria-expanded={senzaAperto}
+            >
+              📍 Annunci senza posizione ({senzaPosizione.length})
+            </button>
+          </div>
+        )}
+      </div>
+
+      <ul className="mappa-pubblica__legenda" aria-label="Zone della mappa">
+        {ZONE_MAPPA.map((z) => {
+          const n = conteggi[z.nome] || 0;
+          return (
+            <li key={z.nome} className={n === 0 ? "is-vuota" : undefined}>
+              <span
+                className="mappa-pubblica__legenda-colore"
+                style={{ background: z.colore }}
+                aria-hidden="true"
+              />
+              {z.nome}
+              <span className="mappa-pubblica__legenda-n">{n}</span>
+            </li>
+          );
+        })}
+      </ul>
+
       {annunci.length === 0 && (
         <p className="tenue">Nessun annuncio da mostrare sulla mappa.</p>
       )}

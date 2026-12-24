@@ -56,8 +56,8 @@ export function ListingInfo({ a, tipo, anteprima = false }) {
 
   const posizione = (
     <p>
-      📍 {a.zone}
-      {a.subzone ? ` • ${a.subzone}` : ""}
+      📍 {a.zone || a.subzone || "Posizione non indicata"}
+      {a.subzone && a.zone ? ` • ${a.subzone}` : ""}
     </p>
   );
 
@@ -113,6 +113,12 @@ export function ListingInfo({ a, tipo, anteprima = false }) {
       </p>
 
       {posizione}
+
+      {a.sourceUrl && (
+        <p>
+          🔗 Annuncio originale{a.sourceName ? `: ${a.sourceName}` : ""}
+        </p>
+      )}
 
       {genere}
 

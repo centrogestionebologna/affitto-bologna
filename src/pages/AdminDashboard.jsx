@@ -23,6 +23,7 @@ import PageContainer from "../components/PageContainer";
 import MappaAdmin from "./MappaAdmin";
 import useUtente from "../hooks/useUtente";
 import { archiviaEdEliminaMessaggio } from "../services/chat";
+import { importaAnnunciExcel } from "../services/mappa";
 import { dataOggi } from "../services/statistiche";
 import {
   PROPERTIES,
@@ -36,6 +37,7 @@ const TABS = [
   ["impostazioni", "⚙️ Impostazioni"],
   ["utenti", "👤 Utenti"],
   ["annunci", "🏠 Annunci"],
+  ["excel", "📥 Excel"],
   ["mappa", "🗺 Mappa"],
   ["segnalazioni", "🚩 Segnalazioni"],
   ["chat", "💬 Chat"],
@@ -455,7 +457,12 @@ function AnnunciAdmin({ utenti }) {
             <br />
             <small className="tenue">
               ID #{a.publicId} · di{" "}
-              {a.guest ? "Ospite" : nomeUtente(utenti[a.ownerId])} ·{" "}
+              {a.source === "excel"
+                ? "📥 Excel"
+                : a.guest
+                  ? "Ospite"
+                  : nomeUtente(utenti[a.ownerId])}{" "}
+              ·{" "}
               <span className={a.status === "active" ? "stato stato--attivo" : "stato stato--off"}>
                 {a.status === "active" ? "ATTIVO" : "NON DISPONIBILE"}
               </span>
@@ -489,6 +496,194 @@ function AnnunciAdmin({ utenti }) {
             >
               🗑 Elimina
             </button>
+          </div>
+        </div>
+      ))}
+    </Stato>
+  );
+}
+
+/* ---------- Import Excel ---------- */
+const FOGLIO_EXCEL_URL =
+  "https://docs.google.com/spreadsheets/d/1RxvlPjLFtnRCIkwvVVO8GS68Uxj3sJ6G/edit";
+
+const dataOra = (valore) => {
+  if (!valore) return "";
+  const d = valore?.toDate ? valore.toDate() : new Date(valore);
+  return Number.isNaN(d.getTime()) ? "" : d.toLocaleString("it-IT");
+};
+
+function ExcelAdmin() {
+  const [stato, setStato] = useState(null);
+  const [annunci, setAnnunci] = useState([]);
+  const [caricamento, setCaricamento] = useState(true);
+  const [errore, setErrore] = useState("");
+  const [inCorso, setInCorso] = useState(false);
+  const [feedback, setFeedback] = useState("");
+
+  const caricaAnnunci = async () => {
+    const [caseSnap, coinqSnap] = await Promise.all([
+      getDocs(query(collection(db, PROPERTIES), where("source", "==", "excel"))),
+      getDocs(query(collection(db, ROOMMATES), where("source", "==", "excel"))),
+    ]);
+
+    return [
+      ...caseSnap.docs.map((d) => ({ id: d.id, _tipo: PROPERTIES, ...d.data() })),
+      ...coinqSnap.docs.map((d) => ({ id: d.id, _tipo: ROOMMATES, ...d.data() })),
+    ].sort((a, b) => secondi(b.updatedAt) - secondi(a.updatedAt));
+  };
+
+  useEffect(() => {
+    let attivo = true;
+
+    Promise.all([getDoc(doc(db, "excelImport", "stato")), caricaAnnunci()])
+      .then(([snapStato, lista]) => {
+        if (!attivo) return;
+        setStato(snapStato.exists() ? snapStato.data() : null);
+        setAnnunci(lista);
+        setErrore("");
+      })
+      .catch((error) => {
+        console.error(error);
+        if (attivo) setErrore("Impossibile caricare i dati dell'import Excel.");
+      })
+      .finally(() => {
+        if (attivo) setCaricamento(false);
+      });
+
+    return () => {
+      attivo = false;
+    };
+  }, []);
+
+  const controllaOra = async () => {
+    setInCorso(true);
+    setErrore("");
+    setFeedback("");
+
+    try {
+      const dati = await importaAnnunciExcel();
+      setStato(dati?.stato || null);
+      setAnnunci(await caricaAnnunci());
+      setFeedback("Controllo del foglio Excel completato.");
+    } catch (error) {
+      console.error(error);
+      setErrore(error.message || "Controllo non riuscito.");
+    } finally {
+      setInCorso(false);
+    }
+  };
+
+  return (
+    <Stato caricamento={caricamento} errore="">
+      {errore && <p className="alert alert--errore">{errore}</p>}
+
+      <div className="scheda">
+        <h3>📥 Annunci dal foglio Excel</h3>
+        <p className="tenue">
+          Ogni mattina alle 7 il sistema controlla automaticamente il foglio
+          Google: pubblica i nuovi annunci trovati con l&apos;AI e aggiorna
+          quelli già presenti.
+        </p>
+        <p>
+          <a href={FOGLIO_EXCEL_URL} target="_blank" rel="noreferrer">
+            Apri il foglio Excel di riferimento
+          </a>
+        </p>
+
+        {stato ? (
+          <>
+            <p>
+              Ultimo controllo: <strong>{dataOra(stato.lastRunAt)}</strong> ·{" "}
+              {stato.esito === "errore" ? "non riuscito" : "completato"}
+            </p>
+
+            {stato.esito === "errore" ? (
+              <p className="alert alert--errore">
+                {stato.errore || "Import non riuscito."}
+              </p>
+            ) : (
+              <p className="tenue">
+                Righe nel foglio: {stato.righe} · nuovi: {stato.creati} ·
+                aggiornati: {stato.aggiornati} · invariati: {stato.invariati} ·
+                saltati: {stato.saltati} · annunci Excel pubblicati:{" "}
+                {stato.totaleExcel}
+                {stato.modello ? ` · modello AI: ${stato.modello}` : ""}
+              </p>
+            )}
+
+            {Array.isArray(stato.problemi) && stato.problemi.length > 0 && (
+              <details>
+                <summary>
+                  Righe non pubblicate ({stato.problemi.length})
+                </summary>
+                <ul>
+                  {stato.problemi.map((p) => (
+                    <li key={p.n}>
+                      Riga {p.n}: {p.titolo || "annuncio"} — {p.motivo}
+                    </li>
+                  ))}
+                </ul>
+              </details>
+            )}
+          </>
+        ) : (
+          <p className="tenue">Nessun controllo eseguito finora.</p>
+        )}
+
+        {feedback && <p className="alert alert--ok">{feedback}</p>}
+
+        <div className="form-azioni">
+          <button
+            type="button"
+            className="btn btn--primario"
+            onClick={controllaOra}
+            disabled={inCorso}
+          >
+            {inCorso ? "Controllo in corso..." : "🔄 Controlla ora"}
+          </button>
+        </div>
+      </div>
+
+      <h2 className="sezione__titolo">
+        Annunci importati ({annunci.length})
+      </h2>
+
+      {annunci.length === 0 && (
+        <p className="tenue">Nessun annuncio importato dal foglio Excel.</p>
+      )}
+
+      {annunci.map((a) => (
+        <div className="scheda admin-riga" key={`${a._tipo}-${a.id}`}>
+          <div>
+            <strong>{a.title}</strong>{" "}
+            <span className="badge">
+              {a._tipo === ROOMMATES ? "👥 Coinquilini" : "🏠 Casa"}
+            </span>{" "}
+            <span
+              className={
+                a.status === "active" ? "stato stato--attivo" : "stato stato--off"
+              }
+            >
+              {a.status === "active" ? "ATTIVO" : "NON DISPONIBILE"}
+            </span>
+            <br />
+            <small className="tenue">
+              € {a.monthlyPrice}/mese · 📍{" "}
+              {a.zone || a.subzone || "senza posizione"} · dal{" "}
+              {a.availableFrom}
+              {a.updatedAt ? ` · aggiornato ${dataOra(a.updatedAt)}` : ""}
+            </small>
+            <br />
+            <Link to={percorsoDettaglio(a._tipo, a.id)}>Apri annuncio</Link>
+            {a.sourceUrl && (
+              <>
+                {" · "}
+                <a href={a.sourceUrl} target="_blank" rel="noreferrer">
+                  Post originale
+                </a>
+              </>
+            )}
           </div>
         </div>
       ))}
@@ -988,6 +1183,7 @@ function AdminDashboard() {
       {tab === "impostazioni" && <Impostazioni />}
       {tab === "utenti" && <Utenti racc={utentiRacc} />}
       {tab === "annunci" && <AnnunciAdmin utenti={utenti} />}
+      {tab === "excel" && <ExcelAdmin />}
       {tab === "mappa" && <MappaAdmin />}
       {tab === "segnalazioni" && <Segnalazioni utenti={utenti} />}
       {tab === "chat" && <ChatAdmin utenti={utenti} />}

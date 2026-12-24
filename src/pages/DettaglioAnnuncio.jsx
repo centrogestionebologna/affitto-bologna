@@ -94,8 +94,9 @@ function DettaglioAnnuncio({ tipo = PROPERTIES }) {
     );
   }
 
+  const esterno = Boolean(annuncio.sourceUrl);
   const ospite = annuncio.guest === true || !annuncio.ownerId;
-  const mio = !ospite && annuncio.ownerId === auth.currentUser.uid;
+  const mio = !ospite && !esterno && annuncio.ownerId === auth.currentUser.uid;
   const haFoto = annuncio.photos?.length > 0;
 
   return (
@@ -113,7 +114,7 @@ function DettaglioAnnuncio({ tipo = PROPERTIES }) {
 
           <ListingInfo a={annuncio} tipo={tipo} />
 
-          {!ospite && (
+          {!ospite && !esterno && (
             <div className="scheda proprietario">
               <h3>Affidabilità di chi pubblica</h3>
               <p>
@@ -142,7 +143,7 @@ function DettaglioAnnuncio({ tipo = PROPERTIES }) {
         </div>
       </div>
 
-      {!ospite && (
+      {!ospite && !esterno && (
         <Recensioni userId={annuncio.ownerId} puoiRecensire={approvata} />
       )}
 
