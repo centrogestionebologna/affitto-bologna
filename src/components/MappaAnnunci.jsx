@@ -6,6 +6,7 @@ import { posizioneCivico } from "../services/mappa";
 import {
   ROOMMATES,
   ZONE_MAPPA,
+  classeBordoGenere,
   percorsoDettaglio,
   totaleMensile,
 } from "../utils/helpers";
@@ -181,8 +182,8 @@ function calcolaPosizioni(annunci, posizioniCiviche = {}) {
   });
 }
 
-function prezzoAnnuncio(a, tipo) {
-  if (tipo === ROOMMATES && a.roommateType === "cerco") {
+function prezzoAnnuncio(a) {
+  if (a.roommateType === "cerco") {
     return `Budget € ${a.monthlyPrice || 0}/mese`;
   }
   return `€ ${totaleMensile(a)}/mese`;
@@ -451,11 +452,17 @@ function MappaAnnunci({ annunci = [], tipo, singolo = false }) {
         const offsetX = (colonna - (inRiga - 1) / 2) * 30;
         const offsetY = -riga * 30;
 
+        const classiPin = [
+          "mappa-pin",
+          tipo === ROOMMATES ? "mappa-pin--coinq" : "mappa-pin--casa",
+          classeBordoGenere(a.genderPreference),
+        ]
+          .filter(Boolean)
+          .join(" ");
+
         const icona = L.divIcon({
           className: "mappa-pin-wrap",
-          html: `<span class="mappa-pin ${
-            tipo === ROOMMATES ? "mappa-pin--coinq" : "mappa-pin--casa"
-          }">${tipo === ROOMMATES ? "👥" : "🏠"}</span>`,
+          html: `<span class="${classiPin}">${tipo === ROOMMATES ? "👥" : "🏠"}</span>`,
           iconSize: [36, 36],
           iconAnchor: [18 - offsetX, 18 - offsetY],
           popupAnchor: [0, -18],
@@ -468,7 +475,7 @@ function MappaAnnunci({ annunci = [], tipo, singolo = false }) {
         titolo.textContent = a.title || "Annuncio";
 
         const prezzo = document.createElement("span");
-        prezzo.textContent = prezzoAnnuncio(a, tipo);
+        prezzo.textContent = prezzoAnnuncio(a);
 
         const zonaTesto = document.createElement("span");
         const luogo = posizione.via || a.zone || a.subzone || "Bologna";
@@ -528,7 +535,7 @@ function MappaAnnunci({ annunci = [], tipo, singolo = false }) {
                     <li key={a.id}>
                       <a href={percorsoDettaglio(tipo, a.id)}>
                         <strong>{a.title || "Annuncio"}</strong>
-                        <span>{prezzoAnnuncio(a, tipo)}</span>
+                        <span>{prezzoAnnuncio(a)}</span>
                         <span>
                           📍 {a.subzone || a.zone || "Zona non indicata"}
                         </span>

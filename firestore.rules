@@ -141,8 +141,8 @@ service cloud.firestore {
     match /settings/{id} {
       // Le impostazioni della community servono anche agli ospiti
       // per vedere l'avviso e lo stato della chat.
-      allow get: if id == 'community' || signed();
-      allow list: if signed();
+      allow get: if id == 'community' || isAdmin();
+      allow list: if isAdmin();
       allow write: if isAdmin();
     }
 

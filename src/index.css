@@ -3011,7 +3011,7 @@ button.menu-navigazione__voce {
   justify-content: center;
   width: 34px;
   height: 34px;
-  border: 2px solid #fff;
+  border: 3px solid #fff;
   border-radius: 50%;
   background: var(--primario);
   color: #fff;
@@ -3022,6 +3022,14 @@ button.menu-navigazione__voce {
 .mappa-pin--coinq {
   background: var(--saffron);
   color: var(--inchiostro);
+}
+
+.mappa-pin--maschi {
+  border-color: #2563eb;
+}
+
+.mappa-pin--femmine {
+  border-color: #ec4899;
 }
 
 .mappa-popup {

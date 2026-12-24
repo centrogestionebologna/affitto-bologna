@@ -1,9 +1,11 @@
 import { useNavigate } from "react-router-dom";
 
 import {
+  PROPERTIES,
   ROOMMATES,
   chiSono,
   percorsoDettaglio,
+  testoGenere,
   totaleMensile,
 } from "../utils/helpers";
 
@@ -25,13 +27,21 @@ export function StatoRiga({ a, tipo }) {
           {a.roommateType === "cerco" ? "🔎 Cerco posto letto" : "📢 Offro posto letto"}
         </span>
       )}
+
+      {tipo === PROPERTIES && (
+        <span className="badge">
+          {a.roommateType === "cerco" ? "🔎 Cerco casa" : "📢 Offro casa"}
+        </span>
+      )}
     </div>
   );
 }
 
 // anteprima = true: solo tipologia, costi, posizione, genere (usata nelle card)
 export function ListingInfo({ a, tipo, anteprima = false }) {
-  const cerco = tipo === ROOMMATES && a.roommateType === "cerco";
+  const cerco =
+    (tipo === ROOMMATES || tipo === PROPERTIES) &&
+    a.roommateType === "cerco";
   const tipologie = a.propertyTypes?.length
     ? a.propertyTypes.join(", ")
     : a.propertyType;
@@ -72,14 +82,7 @@ export function ListingInfo({ a, tipo, anteprima = false }) {
     </p>
   );
 
-  const genereTesto =
-    a.genderPreference === "Solo ragazze"
-      ? "🩷 Genere: Solo ragazze"
-      : a.genderPreference === "Solo ragazzi"
-        ? "💙 Genere: Solo ragazzi"
-        : a.genderPreference === "Indifferente"
-          ? "🤍 Genere: Indifferente"
-          : "";
+  const genereTesto = testoGenere(a.genderPreference);
   const genere = genereTesto ? <p>{genereTesto}</p> : null;
 
   const dataTesto = a.availableFrom

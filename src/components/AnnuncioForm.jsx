@@ -107,8 +107,8 @@ function Chip({ attivo, onClick, children }) {
 // tipo: "properties" | "roommateAds". roommateType: "offro" | "cerco"
 function AnnuncioForm({ tipo, roommateType, iniziale, ospite = false, onSaved, onCancel }) {
   const modifica = Boolean(iniziale);
-  const tipoCoinquilino = iniziale?.roommateType || roommateType;
-  const cerco = tipo === ROOMMATES && tipoCoinquilino === "cerco";
+  const tipoCoinquilino = iniziale?.roommateType || roommateType || "offro";
+  const cerco = tipoCoinquilino === "cerco";
 
   const [f, setF] = useState(() => daIniziale(iniziale));
   const [photos, setPhotos] = useState(() => iniziale?.photos || []);
@@ -184,6 +184,7 @@ function AnnuncioForm({ tipo, roommateType, iniziale, ospite = false, onSaved, o
       smokersAllowed: f.smokersAllowed,
       photos,
       contactInApp: ospite ? false : !!f.contactInApp,
+      roommateType: tipoCoinquilino,
     };
 
     if (cerco) {
@@ -202,10 +203,7 @@ function AnnuncioForm({ tipo, roommateType, iniziale, ospite = false, onSaved, o
 
     try {
       if (ospite) {
-        const record = await creaAnnuncioOspite(tipo, {
-          ...dati,
-          ...(tipo === ROOMMATES ? { roommateType: tipoCoinquilino } : {}),
-        });
+        const record = await creaAnnuncioOspite(tipo, dati);
         onSaved("Annuncio pubblicato!", record);
       } else if (modifica) {
         await updateDoc(doc(db, tipo, iniziale.id), dati);
@@ -214,7 +212,6 @@ function AnnuncioForm({ tipo, roommateType, iniziale, ospite = false, onSaved, o
       } else {
         const ref = await addDoc(collection(db, tipo), {
           ...dati,
-          ...(tipo === ROOMMATES ? { roommateType: tipoCoinquilino } : {}),
           ownerId: auth.currentUser.uid,
           publicId: generaPublicId(),
           status: "active",
@@ -229,7 +226,6 @@ function AnnuncioForm({ tipo, roommateType, iniziale, ospite = false, onSaved, o
           {
             id: ref.id,
             ...dati,
-            ...(tipo === ROOMMATES ? { roommateType: tipoCoinquilino } : {}),
           },
           tipo,
           "new"
@@ -246,10 +242,12 @@ function AnnuncioForm({ tipo, roommateType, iniziale, ospite = false, onSaved, o
   const titoloForm = modifica
     ? "✏️ Modifica annuncio"
     : tipo === ROOMMATES
-    ? cerco
-      ? "🔎 Cerco posto letto"
-      : "📢 Offro posto letto"
-    : "🏠 Nuovo annuncio casa";
+      ? cerco
+        ? "🔎 Cerco posto letto"
+        : "📢 Offro posto letto"
+      : cerco
+        ? "🔎 Cerco casa"
+        : "📢 Offro casa";
 
   return (
     <form
@@ -376,8 +374,9 @@ function AnnuncioForm({ tipo, roommateType, iniziale, ospite = false, onSaved, o
         <div className="blocco">
           <h4>🙋 Chi sono</h4>
           <p className="tenue">
-            Queste informazioni riguardano te e aiutano chi offre il posto
-            letto. Per ognuna puoi scegliere di non mostrarla nell'annuncio.
+            Queste informazioni riguardano te e aiutano chi offre
+            l&apos;alloggio. Per ognuna puoi scegliere di non mostrarla
+            nell&apos;annuncio.
           </p>
 
           <Domanda
@@ -441,12 +440,20 @@ function AnnuncioForm({ tipo, roommateType, iniziale, ospite = false, onSaved, o
       )}
 
       <div className="blocco">
-        <h4>{cerco ? "Preferenze sui coinquilini" : "Preferenze"}</h4>
+        <h4>
+          {tipo === ROOMMATES && cerco
+            ? "Preferenze sui coinquilini"
+            : "Preferenze"}
+        </h4>
 
         <div className="griglia-campi">
           <div className="campo">
             <label htmlFor="a-genere">
-              {cerco ? "Coinquilini preferiti" : "Genere richiesto"}
+              {cerco
+                ? tipo === ROOMMATES
+                  ? "Coinquilini preferiti"
+                  : "Preferenza di genere"
+                : "Genere richiesto"}
             </label>
             <select id="a-genere" {...campo("genderPreference")}>
               {GENERI.map((g) => (

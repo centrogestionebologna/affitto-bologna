@@ -39,7 +39,38 @@ export const TIPOLOGIE = [
   "Intero appartamento",
 ];
 
-export const GENERI = ["Solo ragazze", "Solo ragazzi", "Indifferente"];
+export const GENERI = [
+  "Solo ragazze",
+  "Preferibilmente ragazze",
+  "Indifferente",
+  "Preferibilmente ragazzi",
+  "Solo ragazzi",
+];
+
+export function sessoGenere(valore) {
+  const testo = String(valore || "").toLowerCase();
+  if (/(?:solo|preferibilmente|preferenza)\s*(?:ragazze|donne|femmine)/.test(testo)) {
+    return "femmina";
+  }
+  if (/(?:solo|preferibilmente|preferenza)\s*(?:ragazzi|uomini|maschi)/.test(testo)) {
+    return "maschio";
+  }
+  return "";
+}
+
+export const classeBordoGenere = (valore) => {
+  const sesso = sessoGenere(valore);
+  if (sesso === "femmina") return "mappa-pin--femmine";
+  if (sesso === "maschio") return "mappa-pin--maschi";
+  return "";
+};
+
+export function testoGenere(valore) {
+  if (!valore) return "";
+  const sesso = sessoGenere(valore);
+  const cuore = sesso === "femmina" ? "🩷" : sesso === "maschio" ? "💙" : "🤍";
+  return `${cuore} Genere: ${valore}`;
+}
 
 export const OCCUPAZIONI = [
   "Solo studenti",
@@ -74,6 +105,9 @@ export const percorsoDettaglio = (tipo, id) =>
     : tipo === "chat"
       ? "/chat"
       : `/annuncio/${id}`;
+
+export const intentoAnnuncio = (a) =>
+  a?.roommateType === "cerco" ? "cerco" : "offro";
 
 export const generaPublicId = () =>
   Math.floor(1000 + Math.random() * 9000);
@@ -223,7 +257,8 @@ export function chiSono(a) {
 
 // Testo sintetico per i messaggi di servizio nella chat
 export function riepilogoChat(a, tipo) {
-  const cerco = tipo === ROOMMATES && a.roommateType === "cerco";
+  const cerco =
+    (tipo === ROOMMATES || tipo === PROPERTIES) && a.roommateType === "cerco";
   const prezzo = cerco
     ? `budget € ${a.monthlyPrice}`
     : `€ ${totaleMensile(a)}/mese`;
@@ -231,16 +266,15 @@ export function riepilogoChat(a, tipo) {
     a.propertyTypes?.length > 1
       ? `${a.propertyTypes.length} tipologie`
       : a.propertyType;
-  const genere =
-    a.genderPreference === "Solo ragazze"
-      ? "🩷"
-      : a.genderPreference === "Solo ragazzi"
-        ? "💙"
-        : "";
+  const sesso = sessoGenere(a.genderPreference);
+  const genere = sesso === "femmina" ? "🩷" : sesso === "maschio" ? "💙" : "";
+  const cosa = cerco
+    ? tipo === ROOMMATES
+      ? "Cerco posto letto"
+      : "Cerco casa"
+    : tipologia;
 
-  return [cerco ? "Cerco posto letto" : tipologia, a.zone, prezzo, genere]
-    .filter(Boolean)
-    .join(" • ");
+  return [cosa, a.zone, prezzo, genere].filter(Boolean).join(" • ");
 }
 
 // Restituisce "Nome C." partendo da nome e cognome separati.

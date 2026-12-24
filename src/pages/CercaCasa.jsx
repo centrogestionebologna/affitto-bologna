@@ -9,12 +9,18 @@ import AzioniAnnuncio from "../components/AzioniAnnuncio";
 import MappaAnnunci from "../components/MappaAnnunci";
 import Suggerimenti from "../components/Suggerimenti";
 import useFavorites from "../hooks/useFavorites";
-import { FILTRI_INIZIALI, PROPERTIES, filtraEOrdina } from "../utils/helpers";
+import {
+  FILTRI_INIZIALI,
+  PROPERTIES,
+  filtraEOrdina,
+  intentoAnnuncio,
+} from "../utils/helpers";
 
 function CercaCasa() {
   const [annunci, setAnnunci] = useState([]);
   const [caricamento, setCaricamento] = useState(true);
   const [errore, setErrore] = useState("");
+  const [tab, setTab] = useState("offro");
   const [filtri, setFiltri] = useState({ ...FILTRI_INIZIALI });
 
   const { favIds, toggle } = useFavorites();
@@ -38,8 +44,12 @@ function CercaCasa() {
   }, []);
 
   const risultati = useMemo(
-    () => filtraEOrdina(annunci, filtri),
-    [annunci, filtri]
+    () =>
+      filtraEOrdina(
+        annunci.filter((a) => intentoAnnuncio(a) === tab),
+        filtri
+      ),
+    [annunci, tab, filtri]
   );
 
   // Riferimenti per i suggerimenti: preferiti + criteri di ricerca attivi
@@ -61,11 +71,36 @@ function CercaCasa() {
     <PageContainer>
       <h1 className="titolo-pagina">🔍 Cerca Casa</h1>
 
+      <div className="tabs" role="tablist">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === "offro"}
+          className={"tab" + (tab === "offro" ? " is-attiva" : "")}
+          onClick={() => setTab("offro")}
+        >
+          📢 Case offerte
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === "cerco"}
+          className={"tab" + (tab === "cerco" ? " is-attiva" : "")}
+          onClick={() => setTab("cerco")}
+        >
+          🔎 Cercano casa
+        </button>
+      </div>
+
       {!caricamento && !errore && (
         <MappaAnnunci annunci={risultati} tipo={PROPERTIES} />
       )}
 
-      <Filtri filtri={filtri} setFiltri={setFiltri} />
+      <Filtri
+        filtri={filtri}
+        setFiltri={setFiltri}
+        mostraDeposito={tab === "offro"}
+      />
 
       {caricamento ? (
         <p className="caricamento">Caricamento annunci...</p>
@@ -76,7 +111,7 @@ function CercaCasa() {
           <p>
             {annunci.length === 0
               ? "Nessun annuncio disponibile."
-              : "Nessun annuncio corrisponde ai filtri scelti."}
+              : "Nessun annuncio trovato in questa sezione."}
           </p>
           {annunci.length > 0 && (
             <button
@@ -113,7 +148,7 @@ function CercaCasa() {
       {!caricamento && (
         <Suggerimenti
           referenti={riferimenti}
-          catalogo={annunci}
+          catalogo={annunci.filter((a) => intentoAnnuncio(a) === tab)}
           esclusi={risultati.map((a) => a.id)}
         />
       )}

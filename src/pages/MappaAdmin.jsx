@@ -28,6 +28,7 @@ import {
   ROOMMATES,
   TIPOLOGIE,
   ZONE,
+  classeBordoGenere,
   generaPublicId,
   percorsoDettaglio,
   secondi,
@@ -38,7 +39,7 @@ const BOLOGNA = [44.4949, 11.3426];
 
 const DRAFT_VUOTO = {
   listingType: PROPERTIES,
-  roommateType: "",
+  roommateType: "offro",
   title: "",
   description: "",
   address: "",
@@ -65,11 +66,11 @@ function etichettaTipo(a) {
       ? "👥 Cerco posto letto"
       : "👥 Offro posto letto";
   }
-  return "🏠 Casa / Appartamento";
+  return a.roommateType === "cerco" ? "🔎 Cerco casa" : "📢 Offro casa";
 }
 
 function prezzoAnnuncio(a) {
-  if (a._tipo === ROOMMATES && a.roommateType === "cerco") {
+  if (a.roommateType === "cerco") {
     return `Budget € ${a.monthlyPrice || 0}/mese`;
   }
   return `€ ${totaleMensile(a)}/mese`;
@@ -245,11 +246,17 @@ function MappaAdmin() {
 
       if (!loc || !Number.isFinite(lat) || !Number.isFinite(lng)) return;
 
+      const classiPin = [
+        "mappa-pin",
+        a._tipo === ROOMMATES ? "mappa-pin--coinq" : "mappa-pin--casa",
+        classeBordoGenere(a.genderPreference),
+      ]
+        .filter(Boolean)
+        .join(" ");
+
       const icona = L.divIcon({
         className: "mappa-pin-wrap",
-        html: `<span class="mappa-pin ${
-          a._tipo === ROOMMATES ? "mappa-pin--coinq" : "mappa-pin--casa"
-        }">${a._tipo === ROOMMATES ? "👥" : "🏠"}</span>`,
+        html: `<span class="${classiPin}">${a._tipo === ROOMMATES ? "👥" : "🏠"}</span>`,
         iconSize: [36, 36],
         iconAnchor: [18, 18],
         popupAnchor: [0, -18],
@@ -454,7 +461,7 @@ function MappaAdmin() {
 
       setDraft({
         listingType: d.listingType,
-        roommateType: d.roommateType || (d.listingType === ROOMMATES ? "offro" : ""),
+        roommateType: d.roommateType || "offro",
         title: d.title || "",
         description: d.description || "",
         address: d.address || "",
@@ -508,10 +515,10 @@ function MappaAdmin() {
       if (!p) return p;
       const nuovo = { ...p, [chiave]: valore };
 
-      if (chiave === "listingType" && valore !== ROOMMATES) {
-        nuovo.roommateType = "";
-      }
-      if (chiave === "listingType" && valore === ROOMMATES && !nuovo.roommateType) {
+      if (
+        chiave === "listingType" &&
+        !["offro", "cerco"].includes(nuovo.roommateType)
+      ) {
         nuovo.roommateType = "offro";
       }
 
@@ -573,8 +580,7 @@ function MappaAdmin() {
       return;
     }
 
-    const cerco =
-      draft.listingType === ROOMMATES && draft.roommateType === "cerco";
+    const cerco = draft.roommateType === "cerco";
 
     if (!cerco && draft.expensesExcluded && !(Number(draft.expensesAmount) > 0)) {
       setErroreDraft("Inserisci l'importo delle spese.");
@@ -629,18 +635,16 @@ function MappaAdmin() {
         photos: [],
       };
 
-      if (tipo === ROOMMATES) {
-        dati.roommateType = tipoCoinquilino;
-        if (cerco) {
-          dati.propertyTypes = [draft.propertyType];
-          dati.selfInfo = {
-            gender: "",
-            occupation: "",
-            smoker: false,
-            pets: false,
-          };
-          dati.hiddenFields = ["gender", "occupation", "smoker", "pets"];
-        }
+      dati.roommateType = tipoCoinquilino;
+      if (cerco) {
+        dati.propertyTypes = [draft.propertyType];
+        dati.selfInfo = {
+          gender: "",
+          occupation: "",
+          smoker: false,
+          pets: false,
+        };
+        dati.hiddenFields = ["gender", "occupation", "smoker", "pets"];
       }
 
       const listingRef = doc(collection(db, tipo));
@@ -697,8 +701,7 @@ function MappaAdmin() {
   const annunciOrdinati = [...annunci].sort(
     (a, b) => secondi(b.createdAt) - secondi(a.createdAt)
   );
-  const cercoDraft =
-    draft?.listingType === ROOMMATES && draft?.roommateType === "cerco";
+  const cercoDraft = draft?.roommateType === "cerco";
 
   if (caricamento) {
     return <p className="caricamento">Caricamento mappa...</p>;
@@ -863,21 +866,31 @@ function MappaAdmin() {
               </select>
             </div>
 
-            {draft.listingType === ROOMMATES && (
-              <div className="campo">
-                <label htmlFor="map-roommate-tipo">Tipo coinquilini</label>
-                <select
-                  id="map-roommate-tipo"
-                  value={draft.roommateType}
-                  onChange={(e) =>
-                    aggiornaDraft("roommateType", e.target.value)
-                  }
-                >
-                  <option value="offro">📢 Offro posto letto</option>
-                  <option value="cerco">🔎 Cerco posto letto</option>
-                </select>
-              </div>
-            )}
+            <div className="campo">
+              <label htmlFor="map-roommate-tipo">
+                {draft.listingType === ROOMMATES
+                  ? "Tipo coinquilini"
+                  : "Tipo casa"}
+              </label>
+              <select
+                id="map-roommate-tipo"
+                value={draft.roommateType}
+                onChange={(e) =>
+                  aggiornaDraft("roommateType", e.target.value)
+                }
+              >
+                <option value="offro">
+                  {draft.listingType === ROOMMATES
+                    ? "📢 Offro posto letto"
+                    : "📢 Offro casa"}
+                </option>
+                <option value="cerco">
+                  {draft.listingType === ROOMMATES
+                    ? "🔎 Cerco posto letto"
+                    : "🔎 Cerco casa"}
+                </option>
+              </select>
+            </div>
 
             <div className="campo">
               <label htmlFor="map-property-type">Tipologia alloggio</label>

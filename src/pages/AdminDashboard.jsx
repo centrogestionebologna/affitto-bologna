@@ -36,6 +36,7 @@ import {
 const TABS = [
   ["panoramica", "📊 Panoramica"],
   ["impostazioni", "⚙️ Impostazioni"],
+  ["ai", "🤖 AI"],
   ["utenti", "👤 Utenti"],
   ["annunci", "🏠 Annunci"],
   ["excel", "📥 Excel"],
@@ -313,6 +314,245 @@ function Impostazioni() {
 }
 
 /* ---------- Utenti ---------- */
+function AIAdmin() {
+  const WORKER_MAPPA =
+    import.meta.env.VITE_MAPPA_WORKER_URL ||
+    "https://affitto-bologna-mappa.centrogestionebologna.workers.dev";
+
+  const [config, setConfig] = useState({
+    autoFallback: true,
+    gemini: { enabled: false, apiKey: "", model: "gemini-1.5-flash" },
+    groq: { enabled: false, apiKey: "", model: "llama-3.3-70b-versatile" },
+  });
+  const [caricamento, setCaricamento] = useState(true);
+  const [salvataggio, setSalvataggio] = useState(false);
+  const [messaggio, setMessaggio] = useState("");
+  const [errore, setErrore] = useState("");
+  const [testGemini, setTestGemini] = useState("");
+  const [testGroq, setTestGroq] = useState("");
+  const [testInCorso, setTestInCorso] = useState("");
+
+  useEffect(() => {
+    getDoc(doc(db, "settings", "ai"))
+      .then((snap) => {
+        if (snap.exists()) {
+          const dati = snap.data();
+          setConfig((p) => ({
+            ...p,
+            autoFallback: dati.autoFallback !== false,
+            gemini: {
+              enabled: dati.gemini?.enabled === true,
+              apiKey: dati.gemini?.apiKey || "",
+              model: dati.gemini?.model || p.gemini.model,
+            },
+            groq: {
+              enabled: dati.groq?.enabled === true,
+              apiKey: dati.groq?.apiKey || "",
+              model: dati.groq?.model || p.groq.model,
+            },
+          }));
+        }
+      })
+      .catch((error) => {
+        console.error(error);
+        setErrore("Impossibile caricare le impostazioni AI.");
+      })
+      .finally(() => setCaricamento(false));
+  }, []);
+
+  const aggiorna = (provider, campo, valore) =>
+    setConfig((p) => ({
+      ...p,
+      [provider]: { ...p[provider], [campo]: valore },
+    }));
+
+  const salva = async () => {
+    setSalvataggio(true);
+    setMessaggio("");
+    setErrore("");
+    try {
+      await setDoc(
+        doc(db, "settings", "ai"),
+        {
+          autoFallback: config.autoFallback,
+          gemini: config.gemini,
+          groq: config.groq,
+          updatedAt: serverTimestamp(),
+        },
+        { merge: true }
+      );
+      setMessaggio("Impostazioni AI salvate.");
+    } catch (error) {
+      console.error(error);
+      setErrore("Salvataggio non riuscito.");
+    } finally {
+      setSalvataggio(false);
+    }
+  };
+
+  const testa = async (provider) => {
+    setTestInCorso(provider);
+    const stato = provider === "gemini" ? setTestGemini : setTestGroq;
+    stato("");
+    try {
+      const utente = auth.currentUser;
+      if (!utente) throw new Error("Devi accedere come amministratore.");
+      const token = await utente.getIdToken();
+      const cfg = config[provider];
+      const risposta = await fetch(`${WORKER_MAPPA}/api/ai/test`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          provider,
+          apiKey: cfg.apiKey,
+          model: cfg.model,
+        }),
+      });
+      const dati = await risposta.json();
+      if (risposta.ok && dati?.ok) {
+        stato(`✅ Connessione riuscita (${dati.modello}).`);
+      } else {
+        stato(`❌ ${dati?.error || "Connessione non riuscita."}`);
+      }
+    } catch (error) {
+      stato(`❌ ${error.message}`);
+    } finally {
+      setTestInCorso("");
+    }
+  };
+
+  return (
+    <Stato caricamento={caricamento} errore="">
+      <div className="scheda">
+        <h3>🤖 Provider AI</h3>
+        <p className="tenue">
+          Cloudflare Workers AI è sempre attivo come provider principale. Qui
+          puoi collegare Google Gemini e Groq come provider di riserva: se il
+          primo non funziona, il sistema passa automaticamente al successivo e,
+          in ultima istanza, usa l'estrazione di riserva senza AI.
+        </p>
+
+        <label className="check">
+          <input
+            type="checkbox"
+            checked={config.autoFallback}
+            onChange={(e) =>
+              setConfig((p) => ({ ...p, autoFallback: e.target.checked }))
+            }
+          />
+          Risoluzione automatica dei problemi (fallback tra provider e parser di
+          riserva)
+        </label>
+
+        <div className="blocco">
+          <h4>Google Gemini</h4>
+          <label className="check">
+            <input
+              type="checkbox"
+              checked={config.gemini.enabled}
+              onChange={(e) => aggiorna("gemini", "enabled", e.target.checked)}
+            />
+            Abilitato
+          </label>
+          <div className="campo">
+            <label htmlFor="gemini-key">Chiave API</label>
+            <input
+              id="gemini-key"
+              type="password"
+              value={config.gemini.apiKey}
+              onChange={(e) => aggiorna("gemini", "apiKey", e.target.value)}
+              placeholder="AIza..."
+            />
+          </div>
+          <div className="campo">
+            <label htmlFor="gemini-model">Modello</label>
+            <select
+              id="gemini-model"
+              value={config.gemini.model}
+              onChange={(e) => aggiorna("gemini", "model", e.target.value)}
+            >
+              <option value="gemini-1.5-flash">gemini-1.5-flash</option>
+              <option value="gemini-1.5-pro">gemini-1.5-pro</option>
+              <option value="gemini-2.0-flash">gemini-2.0-flash</option>
+            </select>
+          </div>
+          <div className="form-azioni">
+            <button
+              type="button"
+              className="btn btn--sec"
+              onClick={() => testa("gemini")}
+              disabled={testInCorso === "gemini" || !config.gemini.apiKey}
+            >
+              {testInCorso === "gemini" ? "Test in corso..." : "Testa connessione"}
+            </button>
+          </div>
+          {testGemini && <p className="tenue">{testGemini}</p>}
+        </div>
+
+        <div className="blocco">
+          <h4>Groq</h4>
+          <label className="check">
+            <input
+              type="checkbox"
+              checked={config.groq.enabled}
+              onChange={(e) => aggiorna("groq", "enabled", e.target.checked)}
+            />
+            Abilitato
+          </label>
+          <div className="campo">
+            <label htmlFor="groq-key">Chiave API</label>
+            <input
+              id="groq-key"
+              type="password"
+              value={config.groq.apiKey}
+              onChange={(e) => aggiorna("groq", "apiKey", e.target.value)}
+              placeholder="gsk_..."
+            />
+          </div>
+          <div className="campo">
+            <label htmlFor="groq-model">Modello</label>
+            <select
+              id="groq-model"
+              value={config.groq.model}
+              onChange={(e) => aggiorna("groq", "model", e.target.value)}
+            >
+              <option value="llama-3.3-70b-versatile">llama-3.3-70b-versatile</option>
+              <option value="llama-3.1-8b-instant">llama-3.1-8b-instant</option>
+              <option value="mixtral-8x7b-32768">mixtral-8x7b-32768</option>
+            </select>
+          </div>
+          <div className="form-azioni">
+            <button
+              type="button"
+              className="btn btn--sec"
+              onClick={() => testa("groq")}
+              disabled={testInCorso === "groq" || !config.groq.apiKey}
+            >
+              {testInCorso === "groq" ? "Test in corso..." : "Testa connessione"}
+            </button>
+          </div>
+          {testGroq && <p className="tenue">{testGroq}</p>}
+        </div>
+
+        {messaggio && <p className="alert alert--ok">{messaggio}</p>}
+        {errore && <p className="alert alert--errore">{errore}</p>}
+
+        <button
+          type="button"
+          className="btn btn--primario"
+          onClick={salva}
+          disabled={salvataggio}
+        >
+          {salvataggio ? "Salvataggio..." : "Salva impostazioni AI"}
+        </button>
+      </div>
+    </Stato>
+  );
+}
+
 function Utenti({ racc }) {
   const { dati, setDati, caricamento, errore } = racc;
   const [cerca, setCerca] = useState("");
@@ -453,7 +693,9 @@ function AnnunciAdmin({ utenti }) {
                 ? a.roommateType === "cerco"
                   ? "🔎 Cerco posto letto"
                   : "📢 Offro posto letto"
-                : "🏠 Casa"}
+                : a.roommateType === "cerco"
+                  ? "🔎 Cerco casa"
+                  : "📢 Offro casa"}
             </span>
             <br />
             <small className="tenue">
@@ -1204,6 +1446,7 @@ function AdminDashboard() {
 
       {tab === "panoramica" && <Panoramica />}
       {tab === "impostazioni" && <Impostazioni />}
+      {tab === "ai" && <AIAdmin />}
       {tab === "utenti" && <Utenti racc={utentiRacc} />}
       {tab === "annunci" && <AnnunciAdmin utenti={utenti} />}
       {tab === "excel" && <ExcelAdmin />}

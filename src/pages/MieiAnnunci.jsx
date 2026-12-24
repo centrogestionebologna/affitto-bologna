@@ -36,7 +36,7 @@ const ETICHETTE_STATO = {
 };
 
 function MieiAnnunci() {
-  // vista: "" | "scelta" | "casa" | "coinquilini" | "offro" | "cerco" | "modifica"
+  // vista: "" | "scelta" | "casa-scelta" | "casa-offro" | "casa-cerco" | "coinquilini" | "offro" | "cerco" | "modifica"
   const [vista, setVista] = useState("");
   const [modifica, setModifica] = useState(null); // { annuncio, tipo }
 
@@ -268,11 +268,28 @@ function MieiAnnunci() {
         <div className="scheda">
           <h3>Che tipo di annuncio vuoi pubblicare?</h3>
           <div className="form-azioni">
-            <button type="button" className="btn btn--primario" onClick={() => setVista("casa")}>
+            <button type="button" className="btn btn--primario" onClick={() => setVista("casa-scelta")}>
               🏠 Casa / Appartamento
             </button>
             <button type="button" className="btn btn--primario" onClick={() => setVista("coinquilini")}>
               👥 Coinquilini
+            </button>
+            <button type="button" className="btn btn--sec" onClick={chiudiForm}>
+              Annulla
+            </button>
+          </div>
+        </div>
+      )}
+
+      {vista === "casa-scelta" && (
+        <div className="scheda">
+          <h3>🏠 Annuncio Casa</h3>
+          <div className="form-azioni">
+            <button type="button" className="btn btn--primario" onClick={() => setVista("casa-offro")}>
+              📢 Offro casa
+            </button>
+            <button type="button" className="btn btn--primario" onClick={() => setVista("casa-cerco")}>
+              🔎 Cerco casa
             </button>
             <button type="button" className="btn btn--sec" onClick={chiudiForm}>
               Annulla
@@ -298,10 +315,11 @@ function MieiAnnunci() {
         </div>
       )}
 
-      {vista === "casa" && (
+      {(vista === "casa-offro" || vista === "casa-cerco") && (
         <AnnuncioForm
-          key="nuovo-casa"
+          key={`nuovo-${vista}`}
           tipo={PROPERTIES}
+          roommateType={vista === "casa-cerco" ? "cerco" : "offro"}
           onSaved={salvato}
           onCancel={chiudiForm}
         />

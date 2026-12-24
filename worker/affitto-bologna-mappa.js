@@ -445,7 +445,7 @@ async function pubblicaAnnuncioDaChat(env, messageId, senderId, guest) {
     };
   }
 
-  const cerco = tipo === COLLEZIONE_ROOMMATES && draft.roommateType === "cerco";
+  const cerco = draft.roommateType === "cerco";
   const propertyType = TIPOLOGIE.includes(draft.propertyType)
     ? draft.propertyType
     : "Camera singola";
@@ -469,9 +469,13 @@ async function pubblicaAnnuncioDaChat(env, messageId, senderId, guest) {
     zone: ZONE.includes(draft.zone) ? draft.zone : "",
     subzone: (draft.subzone || "").slice(0, 120),
     propertyType,
-    genderPreference: ["Solo ragazze", "Solo ragazzi", "Indifferente"].includes(
-      draft.genderPreference
-    )
+    genderPreference: [
+      "Solo ragazze",
+      "Preferibilmente ragazze",
+      "Solo ragazzi",
+      "Preferibilmente ragazzi",
+      "Indifferente",
+    ].includes(draft.genderPreference)
       ? draft.genderPreference
       : "Indifferente",
     occupationPreference: [
@@ -495,18 +499,16 @@ async function pubblicaAnnuncioDaChat(env, messageId, senderId, guest) {
     sourceName: "Chat",
   };
 
-  if (tipo === COLLEZIONE_ROOMMATES) {
-    dati.roommateType = cerco ? "cerco" : "offro";
+  dati.roommateType = cerco ? "cerco" : "offro";
+  if (cerco) {
     dati.propertyTypes = [propertyType];
-    if (cerco) {
-      dati.selfInfo = {
-        gender: "",
-        occupation: "",
-        smoker: false,
-        pets: false,
-      };
-      dati.hiddenFields = ["gender", "occupation", "smoker", "pets"];
-    }
+    dati.selfInfo = {
+      gender: "",
+      occupation: "",
+      smoker: false,
+      pets: false,
+    };
+    dati.hiddenFields = ["gender", "occupation", "smoker", "pets"];
   }
 
   const listingId = idCasuale();
@@ -726,7 +728,7 @@ Chiavi richieste:
   "deposit": numero in euro oppure 0,
   "availableFrom": "AAAA-MM-GG" oppure "",
   "propertyType": una tra "Camera singola", "Camera singola con bagno privato", "Camera doppia", "Camera doppia con bagno privato", "Intero appartamento" oppure "",
-  "genderPreference": "Solo ragazze", "Solo ragazzi" oppure "Indifferente",
+  "genderPreference": "Solo ragazze", "Preferibilmente ragazze", "Indifferente", "Preferibilmente ragazzi" oppure "Solo ragazzi",
   "occupationPreference": "Solo studenti", "Solo lavoratori" oppure "Studenti e lavoratori",
   "durationPreference": una tra "Solo breve termine", "Preferenza breve termine", "Indifferente", "Preferenza lungo termine", "Solo lungo termine",
   "petsAllowed": true oppure false,
@@ -736,15 +738,16 @@ Chiavi richieste:
 }
 Regole:
 - Se il messaggio è una normale conversazione, una domanda, un saluto, un commento o una comunicazione di servizio senza un annuncio chiaro, restituisci listingType "" e spiega il motivo in notes.
-- Usa "properties" solo se il messaggio OFFRE in affitto un appartamento, una stanza o una casa, con un prezzo chiaro. Se qualcuno cerca casa o un appartamento senza offrire un posto letto, restituisci listingType "".
-- Usa "roommateAds" con roommateType "cerco" se qualcuno cerca un posto letto o una camera in condivisione; usa "offro" se qualcuno offre un posto letto o una camera in condivisione.
+- Usa "properties" con roommateType "offro" se il messaggio OFFRE in affitto un appartamento, una casa o un alloggio intero, con un prezzo chiaro.
+- Usa "properties" con roommateType "cerco" se il messaggio CERCA una casa o un appartamento, con un budget chiaro.
+- Usa "roommateAds" con roommateType "cerco" se qualcuno cerca un posto letto o una camera in condivisione; usa "roommateAds" con roommateType "offro" se qualcuno offre un posto letto o una camera in condivisione.
 - Per pubblicare un annuncio servono almeno il tipo di alloggio e un prezzo o budget maggiore di zero scritti nel messaggio. Se manca il prezzo, restituisci listingType "".
 - Estrai la via esatta solo se è scritta nel messaggio. Non inventare indirizzi.
 - Converti i prezzi in numeri senza simbolo €. Se c'è "spese escluse" o "bollette escluse", imposta expensesExcluded a true e expensesAmount se indicato.
 - Converti le date in formato AAAA-MM-GG usando come riferimento la "Data di oggi" indicata nel messaggio. Se manca l'anno, usa l'anno prossimo plausibile.
 - Non inserire numeri di telefono, email, username o altri contatti personali.
 - Se il messaggio è in inglese o in un'altra lingua, estrai comunque i dati.
-- Imposta genderPreference a "Solo ragazze" se il testo richiede solo donne, ragazze o studentesse; "Solo ragazzi" se richiede solo uomini, ragazzi o maschi; altrimenti "Indifferente".
+- Imposta genderPreference a "Solo ragazze" se il testo richiede solo donne, ragazze o studentesse; "Preferibilmente ragazze" se indica una preferenza per donne o ragazze; "Solo ragazzi" se richiede solo uomini, ragazzi o maschi; "Preferibilmente ragazzi" se indica una preferenza per uomini o ragazzi; altrimenti "Indifferente".
 - Scegli "zone" tra le 25 zone ufficiali elencate solo se il messaggio nomina chiaramente quella zona o una via o quartiere che le corrisponde (es. "Irnerio" per "zona universitaria", "via Zamboni", "via Irnerio", "piazza Verdi"; "Bolognina" per "Bolognina", "stazione"; "Beverara" per "via della Beverara"; "San Donato Vecchio" per "San Donato", "Fiera", "via del Lavoro"; "San Donato Nuovo" per "San Donato Nuovo", "Pilastro"; "Cirenaica - Massarenti - Scandellara" per "Massarenti", "Sant'Orsola", "via Mazzini", "Cirenaica"; "Murri" per "Murri", "Lunetta Gamberini", "via Nadi"; "Via Toscana - S. Ruffillo - Monte Donato" per "via Cilea", "San Ruffillo", "via dell'Uccellino"; "Pontevecchio - Mazzini" per "Ponte Vecchio", "via Lombardia"; "Saragozza - San Luca" per "Saragozza", "via Zucchi", "via Roncati"; "Saffi" per "Saffi", "via Montenero"; "Osservanza - Paderno" per "San Mamolo", "via di Barbiano"; "Santa Viola" per "Santa Viola", "zona MAST", "via Menganti"; "Casteldebole - Pontelungo" per "via del Triumvirato", "Casteldebole"; "Galvani" per "Santo Stefano", "Strada Maggiore", "Porta Castiglione", "Giardini Margherita"; "Malpighi" per "piazza Malpighi", "via San Felice", "viale Aldini", "centro"; "Marconi" per "via Milazzo", "via don Minzoni", "via Fontanina"). Se il messaggio cita Bologna in modo generico o una zona non riconducibile a una sola zona, usa "" e riporta il testo originale della zona in "subzone".
 - Se il messaggio non parla di un annuncio immobiliare, restituisci listingType "" e spiega il motivo in notes.`;
 
@@ -798,7 +801,7 @@ function normalizzaDraft(dati, opzioni = {}) {
   let roommateType = ["offro", "cerco"].includes(d.roommateType)
     ? d.roommateType
     : "";
-  if (tipo === "roommateAds" && !roommateType) roommateType = "offro";
+  if (tipo && !roommateType) roommateType = "offro";
 
   const zoneRaw = testoPulito(d.zone, 80);
   const zonaTrovata =
@@ -838,12 +841,16 @@ function normalizzaDraft(dati, opzioni = {}) {
     deposit: numeroPulito(d.deposit),
     availableFrom,
     propertyType,
-    genderPreference:
-      d.genderPreference === "Solo ragazze" || d.genderPreference === "Solo ragazzi"
-        ? d.genderPreference
-        : vuotiAmmessi
-          ? ""
-          : "Indifferente",
+    genderPreference: [
+      "Solo ragazze",
+      "Preferibilmente ragazze",
+      "Solo ragazzi",
+      "Preferibilmente ragazzi",
+    ].includes(d.genderPreference)
+      ? d.genderPreference
+      : vuotiAmmessi
+        ? ""
+        : "Indifferente",
     occupationPreference: [
       "Solo studenti",
       "Solo lavoratori",
@@ -896,7 +903,7 @@ function estraiAnnuncioChatDeterministico(testoGrezzo) {
   }
 
   const haAlloggio =
-    /\b(camera|stanza|posto letto|posto in (?:doppia|tripla|bilocale)|appartamento|bilocale|trilocale|monolocale|intero)\b/.test(
+    /\b(camera|stanza|posto letto|posto in (?:doppia|tripla|bilocale)|appartamento|casa|bilocale|trilocale|monolocale|intero)\b/.test(
       t
     );
   if (!haAlloggio) return null;
@@ -909,7 +916,6 @@ function estraiAnnuncioChatDeterministico(testoGrezzo) {
     /\b(?:cerco|cerca|ricerco)\s+(?:(?:un|una|uno|il|la)\s+)?(?:casa|appartamento|bilocale|trilocale|monolocale|alloggio)\b/.test(
       t
     );
-  if (cercaCasa && !cercaPosto) return null;
 
   const schemiPrezzo = [
     /(?:€|eur(?:o|i)?)\s*(\d{3,4})(?:[.,](\d{1,2}))?/,
@@ -948,14 +954,17 @@ function estraiAnnuncioChatDeterministico(testoGrezzo) {
   if (cercaPosto) {
     tipo = "roommateAds";
     roommateType = "cerco";
+  } else if (cercaCasa) {
+    tipo = "properties";
+    roommateType = "cerco";
   } else {
     // Un annuncio senza verbo esplicito è accettato solo con una zona o via.
     if (!offre && !zona && !subzone) return null;
     const soloAppartamento =
-      /\b(appartamento|bilocale|trilocale|monolocale|intero)\b/.test(t) &&
+      /\b(appartamento|casa|bilocale|trilocale|monolocale|intero)\b/.test(t) &&
       !/\b(camera|stanza|posto letto|posto in)\b/.test(t);
     tipo = soloAppartamento ? "properties" : "roommateAds";
-    roommateType = soloAppartamento ? "" : "offro";
+    roommateType = "offro";
   }
 
   let propertyType = "Camera singola";
@@ -992,7 +1001,15 @@ function estraiAnnuncioChatDeterministico(testoGrezzo) {
   const deposit = depositoMatch ? Number(depositoMatch[1]) : 0;
 
   let genderPreference = "Indifferente";
-  if (/\b(solo|per)\s+(?:ragazze|donne|femmine)\b|\bsolo studentesse\b/.test(t)) {
+  if (
+    /\b(?:preferibilmente|preferirei)\s+(?:ragazze|donne|femmine)\b/.test(t)
+  ) {
+    genderPreference = "Preferibilmente ragazze";
+  } else if (
+    /\b(?:preferibilmente|preferirei)\s+(?:ragazzi|uomini|maschi)\b/.test(t)
+  ) {
+    genderPreference = "Preferibilmente ragazzi";
+  } else if (/(solo|per)\s+(?:ragazze|donne|femmine)|solo studentesse/.test(t)) {
     genderPreference = "Solo ragazze";
   } else if (/\b(solo|per)\s+(?:ragazzi|uomini|maschi)\b/.test(t)) {
     genderPreference = "Solo ragazzi";
@@ -1016,7 +1033,8 @@ function estraiAnnuncioChatDeterministico(testoGrezzo) {
 
   let titoloBase;
   if (tipo === "properties") {
-    titoloBase = "Appartamento in affitto";
+    titoloBase =
+      roommateType === "cerco" ? "Cerco casa" : "Appartamento in affitto";
   } else if (roommateType === "cerco") {
     titoloBase = /\bposto letto\b|\bposto in\b/.test(t)
       ? "Cerco posto letto"
@@ -1035,9 +1053,9 @@ function estraiAnnuncioChatDeterministico(testoGrezzo) {
     zone: zona,
     subzone,
     monthlyPrice: prezzo,
-    expensesExcluded,
+    expensesExcluded: roommateType === "cerco" ? null : expensesExcluded,
     expensesAmount: 0,
-    deposit,
+    deposit: roommateType === "cerco" ? 0 : deposit,
     availableFrom: "",
     propertyType,
     genderPreference,
@@ -1050,47 +1068,177 @@ function estraiAnnuncioChatDeterministico(testoGrezzo) {
   };
 }
 
-async function estraiConAI(env, testo, opzioni = {}) {
-  if (!env.AI) {
-    throw new Error("Binding AI non configurato sul Worker.");
+// ---------------------------------------------------------------------------
+// Provider AI esterni configurabili dalla dashboard (Google Gemini, Groq).
+// Le credenziali vengono lette da Firestore (settings/ai) e messe in cache
+// per un minuto per non rallentare ogni richiesta.
+// ---------------------------------------------------------------------------
+let cacheImpostazioniAI = { ts: 0, dati: null };
+
+async function caricaImpostazioniAI(env) {
+  const adesso = Date.now();
+  if (cacheImpostazioniAI.dati && adesso - cacheImpostazioniAI.ts < 60000) {
+    return cacheImpostazioniAI.dati;
   }
+  try {
+    const dati = await fsLeggiDocumento(env, "settings/ai");
+    cacheImpostazioniAI = { ts: adesso, dati: dati || {} };
+    return cacheImpostazioniAI.dati;
+  } catch (errore) {
+    console.warn("Lettura impostazioni AI non riuscita:", errore.message);
+    return {};
+  }
+}
 
-  let ultimoErrore = null;
-  const contenutoUtente = `${testo}\n\nData di oggi: ${oggiIso()}.`;
+function configProviderAI(impostazioni, nome, modelloDefault) {
+  const grezzo = impostazioni?.[nome];
+  const c = grezzo && typeof grezzo === "object" ? grezzo : {};
+  return {
+    abilitato: c.enabled === true,
+    apiKey: String(c.apiKey || "").trim(),
+    modello: String(c.model || modelloDefault).trim() || modelloDefault,
+  };
+}
 
-  for (const modello of MODELLI_AI) {
-    try {
-      const risultato = await env.AI.run(modello, {
-        messages: [
-          { role: "system", content: SYSTEM_PROMPT },
-          { role: "user", content: contenutoUtente },
-        ],
-        temperature: 0.1,
-        max_tokens: 900,
-      });
+async function chiamaGemini(config, systemPrompt, userContent, opzioni = {}) {
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+    config.modello
+  )}:generateContent?key=${encodeURIComponent(config.apiKey)}`;
+  const body = {
+    systemInstruction: { parts: [{ text: systemPrompt }] },
+    contents: [{ role: "user", parts: [{ text: userContent }] }],
+    generationConfig: {
+      temperature: 0.1,
+      maxOutputTokens: Number(opzioni.maxTokens || 1200),
+    },
+  };
+  const risposta = await fetch(url, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  if (!risposta.ok) {
+    const testo = await risposta.text();
+    throw new Error(`Gemini ha risposto ${risposta.status}: ${testo.slice(0, 200)}`);
+  }
+  const dati = await risposta.json();
+  const parti = dati?.candidates?.[0]?.content?.parts || [];
+  const testo = parti.map((p) => p?.text || "").join("").trim();
+  if (!testo) throw new Error("Gemini non ha restituito testo.");
+  return testo;
+}
 
-      const contenuto =
-        risultato?.response ??
-        risultato?.choices?.[0]?.message?.content ??
-        risultato;
+async function chiamaGroq(config, systemPrompt, userContent, opzioni = {}) {
+  const body = {
+    model: config.modello,
+    messages: [
+      { role: "system", content: systemPrompt },
+      { role: "user", content: userContent },
+    ],
+    temperature: 0.1,
+    max_tokens: Number(opzioni.maxTokens || 1200),
+  };
+  const risposta = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      authorization: `Bearer ${config.apiKey}`,
+    },
+    body: JSON.stringify(body),
+  });
+  if (!risposta.ok) {
+    const testo = await risposta.text();
+    throw new Error(`Groq ha risposto ${risposta.status}: ${testo.slice(0, 200)}`);
+  }
+  const dati = await risposta.json();
+  const testo = String(
+    dati?.choices?.[0]?.message?.content ?? dati?.choices?.[0]?.text ?? ""
+  ).trim();
+  if (!testo) throw new Error("Groq non ha restituito testo.");
+  return testo;
+}
 
-      const parsed =
-        typeof contenuto === "string" ? estraiJson(contenuto) : contenuto;
+// Prova i provider in ordine: Cloudflare Workers AI, Google Gemini, Groq.
+// Se un provider fallisce o restituisce testo vuoto, passa automaticamente
+// al successivo. Lancia un errore solo se nessun provider funziona.
+async function estraiTestoAI(env, systemPrompt, userContent, opzioni = {}) {
+  const errori = [];
 
-      if (parsed && typeof parsed === "object") {
-        return { draft: normalizzaDraft(parsed, opzioni), modello };
+  if (env.AI) {
+    for (const modello of MODELLI_AI) {
+      try {
+        const risultato = await env.AI.run(modello, {
+          messages: [
+            { role: "system", content: systemPrompt },
+            { role: "user", content: userContent },
+          ],
+          temperature: 0.1,
+          max_tokens: Number(opzioni.maxTokens || 900),
+        });
+        const contenuto =
+          risultato?.response ??
+          risultato?.choices?.[0]?.message?.content ??
+          risultato;
+        const testo =
+          typeof contenuto === "string"
+            ? contenuto.trim()
+            : String(contenuto || "").trim();
+        if (testo) {
+          return { testo, modello: `cloudflare/${modello}` };
+        }
+        errori.push(`${modello}: risposta vuota`);
+      } catch (errore) {
+        errori.push(`${modello}: ${errore?.message || errore}`);
+        console.warn(`Modello ${modello} non disponibile:`, errore?.message);
+        if (/free allocation|4006|quota|neurons/i.test(errore?.message || "")) break;
       }
-
-      ultimoErrore = new Error("Risposta AI non valida.");
-    } catch (errore) {
-      ultimoErrore = errore;
-      console.warn(`Modello ${modello} non disponibile:`, errore.message);
-      // Quota giornaliera esaurita: inutile provare altri modelli.
-      if (/free allocation|4006|quota|neurons/i.test(errore.message || "")) break;
     }
   }
 
-  throw ultimoErrore || new Error("AI non disponibile.");
+  const impostazioni = await caricaImpostazioniAI(env);
+  const gemini = configProviderAI(impostazioni, "gemini", "gemini-1.5-flash");
+  if (gemini.abilitato && gemini.apiKey) {
+    try {
+      const testo = await chiamaGemini(
+        gemini,
+        systemPrompt,
+        userContent,
+        opzioni
+      );
+      if (testo) return { testo, modello: `gemini/${gemini.modello}` };
+    } catch (errore) {
+      errori.push(`Gemini: ${errore?.message || errore}`);
+      console.warn("Gemini non disponibile:", errore?.message);
+    }
+  }
+
+  const groq = configProviderAI(impostazioni, "groq", "llama-3.3-70b-versatile");
+  if (groq.abilitato && groq.apiKey) {
+    try {
+      const testo = await chiamaGroq(groq, systemPrompt, userContent, opzioni);
+      if (testo) return { testo, modello: `groq/${groq.modello}` };
+    } catch (errore) {
+      errori.push(`Groq: ${errore?.message || errore}`);
+      console.warn("Groq non disponibile:", errore?.message);
+    }
+  }
+
+  throw new Error(errori.join(" | ") || "Nessun provider AI disponibile.");
+}
+
+async function estraiConAI(env, testo, opzioni = {}) {
+  const contenutoUtente = `${testo}\n\nData di oggi: ${oggiIso()}.`;
+  const { testo: risposta, modello } = await estraiTestoAI(
+    env,
+    SYSTEM_PROMPT,
+    contenutoUtente,
+    { maxTokens: 900 }
+  );
+  const parsed = typeof risposta === "string" ? estraiJson(risposta) : risposta;
+  if (parsed && typeof parsed === "object") {
+    return { draft: normalizzaDraft(parsed, opzioni), modello };
+  }
+  throw new Error("Risposta AI non valida.");
 }
 
 // ---------------------------------------------------------------------------
@@ -1120,7 +1268,7 @@ Ogni oggetto deve avere le chiavi:
   "deposit": numero in euro SOLO se scritto, altrimenti 0,
   "availableFrom": "AAAA-MM-GG" se la riga indica la disponibilità; "" se manca o dice "non indicato",
   "propertyType": una tra "Camera singola", "Camera singola con bagno privato", "Camera doppia", "Camera doppia con bagno privato", "Intero appartamento",
-  "genderPreference": "Solo ragazze" o "Solo ragazzi" solo se scritto nella riga, altrimenti "",
+  "genderPreference": "Solo ragazze", "Preferibilmente ragazze", "Solo ragazzi" o "Preferibilmente ragazzi" solo se scritto nella riga, altrimenti "",
   "occupationPreference": "Solo studenti", "Solo lavoratori" o "Studenti e lavoratori" solo se scritto nella riga, altrimenti "",
   "durationPreference": una tra "Solo breve termine", "Preferenza breve termine", "Indifferente", "Preferenza lungo termine", "Solo lungo termine" oppure "" se non scritto,
   "petsAllowed": true se scritto che sono ammessi, false se scritto che non sono ammessi, "" se non scritto,
@@ -1132,14 +1280,14 @@ Regole:
 - Non aggiungere metri quadri, piano, arredamento, servizi, distanze, numero di stanze o altri dettagli non presenti nella riga. Non scrivere "spese incluse" se non è scritto.
 - title: usa solo il tipo e la zona scritti nella riga. description: usa solo il riassunto e i requisiti scritti nella riga, senza aggiungere nulla.
 - Se la riga riporta le colonne Sezione, Offro/Cerco, Tipologia alloggio, Zona, Via, Genere, Occupazione, Deposito, Animali ammessi, Fumatori ammessi, usa quei valori come fonte principale.
-- listingType: se Sezione contiene "Cerca Coinquilini" usa "roommateAds"; se contiene "Cerca Casa" usa "properties". roommateType: usa "cerco" se Offro/Cerco dice "Cerco", altrimenti "offro" per roommateAds.
+- listingType: se Sezione contiene "Cerca Coinquilini" usa "roommateAds"; se contiene "Cerca Casa" usa "properties". roommateType: usa "cerco" se Offro/Cerco dice "Cerco", altrimenti "offro" (vale sia per "properties" sia per "roommateAds").
 - Usa "roommateAds" con roommateType "offro" per posti letto, posti in doppia, posti in bilocale, posti in tripla.
 - Usa "properties" per camere singole, matrimoniali uso singolo, singole in subentro, camere uso singola, appartamenti interi.
 - propertyType: usa la colonna Tipologia alloggio se è una di "Camera singola", "Camera singola con bagno privato", "Camera doppia", "Camera doppia con bagno privato", "Intero appartamento"; altrimenti "Camera doppia" per posti letto o posti in doppia, "Camera singola" per singole, matrimoniali uso singolo e singole in subentro, "Intero appartamento" per appartamenti interi.
-- Genere: usa la colonna Genere ("Solo ragazze", "Solo ragazzi"; "tutti" o "non indicato" significano ""). Occupazione: usa la colonna Occupazione se compilata. Deposito: usa il numero della colonna Deposito, 0 se "non indicato". Animali/Fumatori: usa Sì/No nelle colonne Animali ammessi e Fumatori ammessi.
+- Genere: usa la colonna Genere ("Solo ragazze", "Preferibilmente ragazze", "Solo ragazzi", "Preferibilmente ragazzi"; "tutti" o "non indicato" significano ""). Occupazione: usa la colonna Occupazione se compilata. Deposito: usa il numero della colonna Deposito, 0 se "non indicato". Animali/Fumatori: usa Sì/No nelle colonne Animali ammessi e Fumatori ammessi.
 - Prezzo: converti in numero senza simbolo € solo il prezzo scritto; se manca o dice "non indicato" scrivi 0. Non stimare né inventare prezzi. "a testa" o "a posto" è il prezzo per persona. "spese escluse", "bollette escluse", "utenze escluse" significano expensesExcluded true con expensesAmount 0 se non indicato; "condominio incluso", "tutto incluso", "spese incluse" significano expensesExcluded false; se la riga non parla di spese, condominio, bollette o utenze lascia expensesExcluded "" e expensesAmount 0. Se c'è un importo separato per spese o condominio, mettilo in expensesAmount e imposta expensesExcluded true.
 - Disponibilità: converti in AAAA-MM-GG se la riga indica una data di disponibilità, usando la data di oggi indicata nel messaggio ("subito" = data di oggi; "gennaio" = 1 gennaio; "metà gennaio" = 15 gennaio; "1 febbraio" = 1 febbraio dell'anno prossimo se la data è già passata). Se manca o dice "non indicato" lascia availableFrom vuoto (""): non usare la data di oggi. Se la riga indica solo una scadenza o un periodo senza una data di inizio chiara (es. "fino a marzo"), lascia availableFrom vuoto.
-- Requisiti: "solo donne", "studentesse", "ragazza" significano genderPreference "Solo ragazze"; "solo maschi", "ragazzi" significano "Solo ragazzi"; se non è scritto lascia genderPreference "". "studenti" o "studentesse" significano occupationPreference "Solo studenti"; "lavoratori" o "lavoratrici" "Solo lavoratori"; entrambi "Studenti e lavoratori"; se non è scritto lascia occupationPreference "". "no fumatori" significa smokersAllowed false, fumatori ammessi solo se scritto esplicitamente, altrimenti ""; animali ammessi solo se scritto esplicitamente, "no animali" significa false, altrimenti "". durationPreference solo se la riga indica una durata, altrimenti "".
+- Requisiti: "solo donne", "studentesse", "ragazza" significano genderPreference "Solo ragazze"; "preferibilmente donne/ragazze" significa "Preferibilmente ragazze"; "solo maschi", "ragazzi" significano "Solo ragazzi"; "preferibilmente uomini/ragazzi" significa "Preferibilmente ragazzi"; se non è scritto lascia genderPreference "". "studenti" o "studentesse" significano occupationPreference "Solo studenti"; "lavoratori" o "lavoratrici" "Solo lavoratori"; entrambi "Studenti e lavoratori"; se non è scritto lascia occupationPreference "". "no fumatori" significa smokersAllowed false, fumatori ammessi solo se scritto esplicitamente, altrimenti ""; animali ammessi solo se scritto esplicitamente, "no animali" significa false, altrimenti "". durationPreference solo se la riga indica una durata, altrimenti "".
 - zone: scegli una delle 25 zone ufficiali SOLO se la riga nomina chiaramente quella zona, una via o un quartiere che le corrisponde (es. "Irnerio" per "via Zamboni", "zona universitaria", "via Irnerio", "Piazza Verdi"; "Bolognina" per "Bolognina", "stazione", "via della Liberazione"; "Beverara" per "via della Beverara"; "San Donato Vecchio" per "San Donato", "Fiera", "via del Lavoro"; "San Donato Nuovo" per "San Donato Nuovo", "Pilastro"; "Cirenaica - Massarenti - Scandellara" per "Massarenti", "Sant'Orsola", "via Mazzini"; "Murri" per "Murri", "Lunetta Gamberini", "via Nadi"; "Via Toscana - S. Ruffillo - Monte Donato" per "via Cilea", "San Ruffillo", "via dell'Uccellino"; "Pontevecchio - Mazzini" per "Ponte Vecchio", "via Lombardia"; "Saragozza - San Luca" per "Saragozza", "via Zucchi", "via Roncati"; "Saffi" per "Saffi", "via Montenero"; "Osservanza - Paderno" per "San Mamolo", "via di Barbiano"; "Santa Viola" per "Santa Viola", "zona MAST", "via Menganti"; "Casteldebole - Pontelungo" per "via del Triumvirato"; "Galvani" per "Santo Stefano", "Strada Maggiore", "Porta Castiglione"; "Malpighi" per "piazza Malpighi", "via San Felice", "viale Aldini", "centro"; "Marconi" per "via Milazzo", "via don Minzoni", "via Fontanina"). Se la riga cita una zona di Bologna non riconducibile a una di queste 25 zone o è troppo generica, usa "" e riporta il testo originale della zona in "subzone".
 - subzone: riporta la via e la zona scritte nella riga, senza inventare.
 - Non inserire numeri di telefono, email, username o altri contatti personali.
@@ -1580,6 +1728,12 @@ function genereDaColonna(valore) {
   if (/tutti|tutte|indifferent|entrambi|nessuna preferenza/.test(testo)) {
     return "Indifferente";
   }
+  if (/preferibil\w*\s+(?:ragazze|donne|femmine)|preferenza\s+(?:ragazze|donne|femmine)/.test(testo)) {
+    return "Preferibilmente ragazze";
+  }
+  if (/preferibil\w*\s+(?:ragazzi|uomini|maschi)|preferenza\s+(?:ragazzi|uomini|maschi)/.test(testo)) {
+    return "Preferibilmente ragazzi";
+  }
   if (/solo ragazze|solo donne|ragazze|donne|femmin/.test(testo)) {
     return "Solo ragazze";
   }
@@ -1596,13 +1750,6 @@ function tipoDaRiga(riga) {
   return /posto|posti/.test(normalizzaTesto(riga.tipo))
     ? COLLEZIONE_ROOMMATES
     : COLLEZIONE_PROPERTIES;
-}
-
-function richiestaCercaCasa(riga) {
-  return (
-    tipoDaRiga(riga) === COLLEZIONE_PROPERTIES &&
-    normalizzaTesto(riga.offroCerco) === "cerco"
-  );
 }
 
 const ZONE_RIGA = [
@@ -1690,6 +1837,10 @@ function draftDaRigaExcel(riga) {
   let genderPreference = "";
   if (genereColonna) {
     genderPreference = genereDaColonna(riga.genere);
+  } else if (/preferibil\w*\s+(?:donne|ragazze|femmine)/.test(requisiti)) {
+    genderPreference = "Preferibilmente ragazze";
+  } else if (/preferibil\w*\s+(?:uomini|ragazzi|maschi)/.test(requisiti)) {
+    genderPreference = "Preferibilmente ragazzi";
   } else if (/solo donne|studentess|ragazza|solo ragazze/.test(requisiti)) {
     genderPreference = "Solo ragazze";
   } else if (/solo maschi|solo ragazzi|ragazzi|\buomo\b|\buomini\b/.test(requisiti)) {
@@ -1753,22 +1904,19 @@ function draftDaRigaExcel(riga) {
     .join(" ")
     .slice(0, 2000);
   const tipo = tipoDaRiga(riga);
-  const cerco =
-    tipo === COLLEZIONE_ROOMMATES &&
-    normalizzaTesto(riga.offroCerco) === "cerco";
+  const cerco = normalizzaTesto(riga.offroCerco) === "cerco";
 
   return {
     listingType: tipo,
-    roommateType:
-      tipo === COLLEZIONE_ROOMMATES ? (cerco ? "cerco" : "offro") : "",
+    roommateType: cerco ? "cerco" : "offro",
     title,
     description: descrizione || riga.riassunto || title,
     zone,
     subzone: (viaRiga || zonaRiga).slice(0, 120),
     monthlyPrice: prezzo,
-    expensesExcluded,
+    expensesExcluded: cerco ? null : expensesExcluded,
     expensesAmount: speseMatch ? numeroIt(speseMatch[1]) : 0,
-    deposit: depositoTesto ? numeroIt(depositoTesto) : 0,
+    deposit: cerco ? 0 : depositoTesto ? numeroIt(depositoTesto) : 0,
     availableFrom: dataDaTesto(riga.disponibilita),
     propertyType,
     genderPreference,
@@ -1903,58 +2051,40 @@ function estraiOggettiJson(dalTesto) {
 }
 
 async function estraiExcelConAI(env, gruppo) {
-  if (!env.AI) {
-    throw new Error("Binding AI non configurato sul Worker.");
-  }
-
   const contenuto = gruppo.map((r) => `RIGA ${r.n}\n${r.testo}`).join("\n\n");
+  const userContent = `Data di oggi: ${oggiIso()}.\n\n${contenuto}`;
 
-  for (const modello of MODELLI_AI) {
-    try {
-      const risultato = await env.AI.run(modello, {
-        messages: [
-          { role: "system", content: EXCEL_SYSTEM_PROMPT },
-          {
-            role: "user",
-            content: `Data di oggi: ${oggiIso()}.\n\n${contenuto}`,
-          },
-        ],
-        temperature: 0.1,
-        max_tokens: 2600,
-      });
+  try {
+    const { testo: risposta, modello } = await estraiTestoAI(
+      env,
+      EXCEL_SYSTEM_PROMPT,
+      userContent,
+      { maxTokens: 2600 }
+    );
+    const oggetti = estraiOggettiJson(risposta);
+    if (oggetti.length === 0) return null;
 
-      const risposta =
-        risultato?.response ??
-        risultato?.choices?.[0]?.message?.content ??
-        risultato;
+    const perNumero = new Map();
+    oggetti.forEach((item, i) => {
+      const n = Number(item.n);
+      const chiave = Number.isFinite(n) ? n : gruppo[i]?.n;
+      if (chiave !== undefined) perNumero.set(chiave, item);
+    });
 
-      const oggetti = estraiOggettiJson(risposta);
-      if (oggetti.length === 0) continue;
-
-      const perNumero = new Map();
-      oggetti.forEach((item, i) => {
-        const n = Number(item.n);
-        const chiave = Number.isFinite(n) ? n : gruppo[i]?.n;
-        if (chiave !== undefined) perNumero.set(chiave, item);
-      });
-
-      if (perNumero.size > 0) {
-        return { perNumero, modello };
-      }
-    } catch (errore) {
-      const messaggio = errore?.message || String(errore);
-      console.warn(`Modello ${modello} non disponibile per Excel:`, messaggio);
-      // Quota esaurita, troppe richieste o modello non disponibile:
-      // inutile provare altri modelli o altre righe.
-      if (/allocation|subrequests|deprecated/i.test(messaggio)) {
-        const definitivo = new Error(messaggio);
-        definitivo.definitivo = true;
-        throw definitivo;
-      }
+    if (perNumero.size > 0) {
+      return { perNumero, modello };
     }
+    return null;
+  } catch (errore) {
+    const messaggio = errore?.message || String(errore);
+    console.warn("Estrazione Excel con AI non riuscita:", messaggio);
+    if (/allocation|subrequests|deprecated|quota|free allocation|neurons|4006/i.test(messaggio)) {
+      const definitivo = new Error(messaggio);
+      definitivo.definitivo = true;
+      throw definitivo;
+    }
+    return null;
   }
-
-  return null;
 }
 
 function linkCompleto(link) {
@@ -2054,8 +2184,8 @@ function datiAnnuncioExcel(riga, draft, chiave, hash) {
   }
 
   const cerco =
-    tipo === COLLEZIONE_ROOMMATES &&
-    (offroCerco === "cerco" || (!offroCerco && draft.roommateType === "cerco"));
+    offroCerco === "cerco" ||
+    (!offroCerco && draft.roommateType === "cerco");
   const propertyType =
     TIPOLOGIE.find((t) => t === tipoRiga) ||
     (TIPOLOGIE.includes(draft.propertyType) ? draft.propertyType : "Camera singola");
@@ -2123,15 +2253,18 @@ function datiAnnuncioExcel(riga, draft, chiave, hash) {
   if (genereColonna) {
     genderPreference = genereDaColonna(riga.genere);
   } else {
-    genderPreference =
-      draft.genderPreference === "Solo ragazze" ||
-      draft.genderPreference === "Solo ragazzi"
-        ? draft.genderPreference
-        : "";
+    genderPreference = [
+      "Solo ragazze",
+      "Preferibilmente ragazze",
+      "Solo ragazzi",
+      "Preferibilmente ragazzi",
+    ].includes(draft.genderPreference)
+      ? draft.genderPreference
+      : "";
     if (
-      (genderPreference === "Solo ragazze" &&
+      (genderPreference.includes("ragazze") &&
         !/donn|ragazz|studentess|femmin/.test(testoRequisiti)) ||
-      (genderPreference === "Solo ragazzi" &&
+      (genderPreference.includes("ragazzi") &&
         !/maschi|ragazz|uomin/.test(testoRequisiti))
     ) {
       genderPreference = "";
@@ -2201,9 +2334,9 @@ function datiAnnuncioExcel(riga, draft, chiave, hash) {
     title,
     description,
     monthlyPrice: prezzo,
-    expensesExcluded,
+    expensesExcluded: cerco ? null : expensesExcluded,
     expensesAmount,
-    deposit: depositoTesto ? numeroIt(depositoTesto) : 0,
+    deposit: cerco ? 0 : depositoTesto ? numeroIt(depositoTesto) : 0,
     availableFrom,
     zone,
     subzone,
@@ -2224,18 +2357,16 @@ function datiAnnuncioExcel(riga, draft, chiave, hash) {
     excelRowHash: hash,
   };
 
-  if (tipo === COLLEZIONE_ROOMMATES) {
-    dati.roommateType = cerco ? "cerco" : "offro";
+  dati.roommateType = cerco ? "cerco" : "offro";
+  if (cerco) {
     dati.propertyTypes = [propertyType];
-    if (cerco) {
-      dati.selfInfo = {
-        gender: "",
-        occupation: "",
-        smoker: false,
-        pets: false,
-      };
-      dati.hiddenFields = ["gender", "occupation", "smoker", "pets"];
-    }
+    dati.selfInfo = {
+      gender: "",
+      occupation: "",
+      smoker: false,
+      pets: false,
+    };
+    dati.hiddenFields = ["gender", "occupation", "smoker", "pets"];
   }
 
   return { tipo, dati };
@@ -2320,21 +2451,6 @@ async function eseguiImportExcel(env, trigger) {
       const hash = await hashRigaExcel(riga);
       const tipoAtteso = tipoDaRiga(riga);
       const esistente = esistenti.get(chiave) || null;
-      const richiesta = richiestaCercaCasa(riga);
-      if (richiesta) {
-        lavori.push({
-          riga,
-          chiave,
-          hash,
-          esistente,
-          daElaborare: false,
-          prezzoMancante: false,
-          duplicato: false,
-          motivoDuplicato: "",
-          richiesta: true,
-        });
-        continue;
-      }
       const prezzoMancante =
         !esistente &&
         (/non indicato/i.test(riga.prezzo || "") || !(numeroIt(riga.prezzo) > 0));
@@ -2439,16 +2555,6 @@ async function eseguiImportExcel(env, trigger) {
 
     for (const lavoro of lavori) {
       const { riga, chiave, hash, esistente, daElaborare, prezzoMancante } = lavoro;
-
-      if (lavoro.richiesta) {
-        saltati += 1;
-        stato.problemi.push({
-          n: riga.n,
-          titolo: riga.tipo || "Riga",
-          motivo: "Richiesta Cerca Casa / Cerco: non pubblicabile",
-        });
-        continue;
-      }
 
       if (prezzoMancante) {
         saltati += 1;
@@ -3027,6 +3133,71 @@ export default {
       } catch (errore) {
         return rispostaJson(
           { ok: false, error: `Import non riuscito: ${errore.message}` },
+          502
+        );
+      }
+    }
+
+    if (url.pathname === "/api/ai/test" && request.method === "POST") {
+      const admin = await verificaAdmin(request, env);
+      if (admin.errore) return admin.errore;
+
+      let body;
+      try {
+        body = await request.json();
+      } catch {
+        return rispostaJson({ ok: false, error: "Richiesta non valida." }, 400);
+      }
+
+      const provider = String(body?.provider || "").toLowerCase().trim();
+      const apiKey = String(body?.apiKey || "").trim();
+      const modelloRichiesto = String(body?.model || "").trim();
+      if (!apiKey) {
+        return rispostaJson({ ok: false, error: "Inserisci la chiave API." }, 400);
+      }
+
+      const systemPrompt =
+        "Sei un assistente di test. Rispondi solo con JSON valido.";
+      const userContent =
+        'Rispondi con {"ok":true,"messaggio":"connessione riuscita"}.';
+
+      try {
+        let testo;
+        let modello;
+        if (provider === "gemini") {
+          const config = {
+            abilitato: true,
+            apiKey,
+            modello: modelloRichiesto || "gemini-1.5-flash",
+          };
+          testo = await chiamaGemini(config, systemPrompt, userContent, {
+            maxTokens: 100,
+          });
+          modello = `gemini/${config.modello}`;
+        } else if (provider === "groq") {
+          const config = {
+            abilitato: true,
+            apiKey,
+            modello: modelloRichiesto || "llama-3.3-70b-versatile",
+          };
+          testo = await chiamaGroq(config, systemPrompt, userContent, {
+            maxTokens: 100,
+          });
+          modello = `groq/${config.modello}`;
+        } else {
+          return rispostaJson(
+            { ok: false, error: "Provider non supportato." },
+            400
+          );
+        }
+        return rispostaJson({
+          ok: true,
+          modello,
+          anteprima: String(testo).slice(0, 300),
+        });
+      } catch (errore) {
+        return rispostaJson(
+          { ok: false, error: errore?.message || "Test non riuscito." },
           502
         );
       }
