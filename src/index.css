@@ -1548,7 +1548,16 @@ html.chat-attiva .chat {
 }
 
 /* Area messaggi */
+.chat__lista-wrap {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
 .chat__lista {
+  flex: 1;
+  min-width: 0;
   min-height: 0;
   padding-bottom: 14px;
 }

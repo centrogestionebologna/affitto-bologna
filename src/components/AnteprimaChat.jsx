@@ -49,7 +49,7 @@ const DEMO = [
     type: "listing",
     event: "new",
     listingType: "properties",
-    text: "Camera singola • € 450/mese • Irnerio",
+    text: "Camera singola • Irnerio • € 450/mese • 🩷",
     data: ADESSO,
   },
   {
@@ -65,7 +65,7 @@ const DEMO = [
     type: "listing",
     event: "reactivated",
     listingType: "roommateAds",
-    text: "Cerco posto letto • budget € 400 • Murri",
+    text: "Cerco posto letto • Murri • budget € 400",
     data: ADESSO,
   },
 ];

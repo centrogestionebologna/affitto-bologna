@@ -231,8 +231,14 @@ export function riepilogoChat(a, tipo) {
     a.propertyTypes?.length > 1
       ? `${a.propertyTypes.length} tipologie`
       : a.propertyType;
+  const genere =
+    a.genderPreference === "Solo ragazze"
+      ? "🩷"
+      : a.genderPreference === "Solo ragazzi"
+        ? "💙"
+        : "";
 
-  return [cerco ? "Cerco posto letto" : tipologia, prezzo, a.zone]
+  return [cerco ? "Cerco posto letto" : tipologia, a.zone, prezzo, genere]
     .filter(Boolean)
     .join(" • ");
 }

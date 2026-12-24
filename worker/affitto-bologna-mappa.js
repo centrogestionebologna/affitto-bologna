@@ -393,6 +393,7 @@ function normalizzaDraft(dati, opzioni = {}) {
     TIPOLOGIE.find((t) => t.toLowerCase() === propertyTypeRaw.toLowerCase()) ||
     TIPOLOGIE[0];
 
+  const vuotiAmmessi = opzioni.consentiCampiVuoti === true;
   const availableRaw = testoPulito(d.availableFrom, 10);
   const availableFrom = /^\d{4}-\d{2}-\d{2}$/.test(availableRaw)
     ? availableRaw
@@ -407,28 +408,50 @@ function normalizzaDraft(dati, opzioni = {}) {
     zone,
     subzone: testoPulito(d.subzone, 120),
     monthlyPrice: numeroPulito(d.monthlyPrice),
-    expensesExcluded: d.expensesExcluded === true,
+    expensesExcluded:
+      typeof d.expensesExcluded === "boolean"
+        ? d.expensesExcluded
+        : vuotiAmmessi
+          ? null
+          : false,
     expensesAmount: numeroPulito(d.expensesAmount),
     deposit: numeroPulito(d.deposit),
     availableFrom,
     propertyType,
-    genderPreference: ["Solo ragazze", "Solo ragazzi", "Indifferente"].includes(
-      d.genderPreference
-    )
-      ? d.genderPreference
-      : "Indifferente",
+    genderPreference:
+      d.genderPreference === "Solo ragazze" || d.genderPreference === "Solo ragazzi"
+        ? d.genderPreference
+        : vuotiAmmessi
+          ? ""
+          : "Indifferente",
     occupationPreference: [
       "Solo studenti",
       "Solo lavoratori",
       "Studenti e lavoratori",
     ].includes(d.occupationPreference)
       ? d.occupationPreference
-      : "Studenti e lavoratori",
-    durationPreference: DURATE.includes(d.durationPreference)
-      ? d.durationPreference
-      : "Indifferente",
-    petsAllowed: d.petsAllowed === true,
-    smokersAllowed: d.smokersAllowed === true,
+      : vuotiAmmessi
+        ? ""
+        : "Studenti e lavoratori",
+    durationPreference:
+      DURATE.includes(d.durationPreference) &&
+      (!vuotiAmmessi || d.durationPreference !== "Indifferente")
+        ? d.durationPreference
+        : vuotiAmmessi
+          ? ""
+          : "Indifferente",
+    petsAllowed:
+      typeof d.petsAllowed === "boolean"
+        ? d.petsAllowed
+        : vuotiAmmessi
+          ? null
+          : false,
+    smokersAllowed:
+      typeof d.smokersAllowed === "boolean"
+        ? d.smokersAllowed
+        : vuotiAmmessi
+          ? null
+          : false,
     contactInApp: d.contactInApp === true,
     notes: testoPulito(d.notes, 300),
   };
@@ -492,30 +515,33 @@ Ogni oggetto deve avere le chiavi:
   "n": numero della riga,
   "listingType": "properties" oppure "roommateAds",
   "roommateType": "offro" oppure "cerco" oppure "",
-  "title": "titolo breve e chiaro in italiano",
-  "description": "descrizione dell'annuncio ricavata dalla riga",
+  "title": "solo tipo e zona scritti nella riga, senza aggiungere altro",
+  "description": "solo il riassunto e i requisiti scritti nella riga, senza aggiungere informazioni",
   "zone": una tra "Barca", "Bertalia - Noce", "Beverara", "Birra - Bargellino - Lavino", "Bolognina", "Borgo Panigale", "Casteldebole - Pontelungo", "Cirenaica - Massarenti - Scandellara", "Corticella - Dozza", "Croce Del Biacco - Roveri", "Fossolo - Due Madonne", "Galvani", "Irnerio", "Lungo Savena", "Malpighi", "Marconi", "Murri", "Osservanza - Paderno", "Pontevecchio - Mazzini", "Saffi", "San Donato Nuovo", "San Donato Vecchio", "Santa Viola", "Saragozza - San Luca", "Via Toscana - S. Ruffillo - Monte Donato" oppure "",
   "subzone": "via o zona citata nella riga",
-  "monthlyPrice": numero intero o decimale in euro (0 se non indicato),
-  "expensesExcluded": true oppure false,
-  "expensesAmount": numero in euro oppure 0,
-  "deposit": numero in euro oppure 0,
-  "availableFrom": "AAAA-MM-GG" oppure "",
+  "monthlyPrice": numero intero o decimale in euro SOLO se il prezzo è scritto nella riga; 0 se manca o dice "non indicato",
+  "expensesExcluded": true se la riga dice che le spese sono escluse, false se dice che sono incluse, "" se la riga non parla di spese,
+  "expensesAmount": numero in euro SOLO se scritto, altrimenti 0,
+  "deposit": numero in euro SOLO se scritto, altrimenti 0,
+  "availableFrom": "AAAA-MM-GG" se la riga indica la disponibilità; "" se manca o dice "non indicato",
   "propertyType": una tra "Camera singola", "Camera singola con bagno privato", "Camera doppia", "Camera doppia con bagno privato", "Intero appartamento",
-  "genderPreference": "Solo ragazze", "Solo ragazzi" oppure "Indifferente",
-  "occupationPreference": "Solo studenti", "Solo lavoratori" oppure "Studenti e lavoratori",
-  "durationPreference": una tra "Solo breve termine", "Preferenza breve termine", "Indifferente", "Preferenza lungo termine", "Solo lungo termine",
-  "petsAllowed": true oppure false,
-  "smokersAllowed": true oppure false,
+  "genderPreference": "Solo ragazze" o "Solo ragazzi" solo se scritto nella riga, altrimenti "",
+  "occupationPreference": "Solo studenti", "Solo lavoratori" o "Studenti e lavoratori" solo se scritto nella riga, altrimenti "",
+  "durationPreference": una tra "Solo breve termine", "Preferenza breve termine", "Indifferente", "Preferenza lungo termine", "Solo lungo termine" oppure "" se non scritto,
+  "petsAllowed": true se scritto che sono ammessi, false se scritto che non sono ammessi, "" se non scritto,
+  "smokersAllowed": true se scritto che sono ammessi, false se scritto "no fumatori", "" se non scritto,
   "notes": "eventuali dubbi, altrimenti stringa vuota"
 }
 Regole:
+- Non inventare informazioni che non sono scritte nella riga. Se un dato manca, lascialo vuoto ("" oppure 0) senza fare supposizioni.
+- Non aggiungere metri quadri, piano, arredamento, servizi, distanze, numero di stanze o altri dettagli non presenti nella riga. Non scrivere "spese incluse" se non è scritto.
+- title: usa solo il tipo e la zona scritti nella riga. description: usa solo il riassunto e i requisiti scritti nella riga, senza aggiungere nulla.
 - Usa "roommateAds" con roommateType "offro" per posti letto, posti in doppia, posti in bilocale, posti in tripla.
 - Usa "properties" per camere singole, matrimoniali uso singolo, singole in subentro, camere uso singola, appartamenti interi.
 - propertyType: "Camera doppia" per posti letto o posti in doppia; "Camera singola" per singole, matrimoniali uso singolo e singole in subentro; "Intero appartamento" per appartamenti interi.
-- Prezzo: converti in numero senza simbolo €. "a testa" o "a posto" è il prezzo per persona. "spese escluse", "bollette escluse", "utenze escluse" significano expensesExcluded true con expensesAmount 0 se non indicato; "condominio incluso", "tutto incluso", "spese incluse" significano expensesExcluded false. Se c'è un importo separato per spese o condominio, mettilo in expensesAmount e imposta expensesExcluded true.
-- Disponibilità: converti in AAAA-MM-GG usando la data di oggi indicata nel messaggio ("subito" = data di oggi; "gennaio" = 1 gennaio; "metà gennaio" = 15 gennaio; "1 febbraio" = 1 febbraio dell'anno prossimo se la data è già passata). Se "non indicato" usa la data di oggi.
-- Requisiti: "solo donne", "studentesse", "ragazza" significano genderPreference "Solo ragazze"; "solo maschi", "ragazzi" significano "Solo ragazzi". "studenti" o "studentesse" significano occupationPreference "Solo studenti"; "lavoratori" o "lavoratrici" "Solo lavoratori"; entrambi "Studenti e lavoratori". "no fumatori" significa smokersAllowed false; animali ammessi solo se scritto esplicitamente.
+- Prezzo: converti in numero senza simbolo € solo il prezzo scritto; se manca o dice "non indicato" scrivi 0. Non stimare né inventare prezzi. "a testa" o "a posto" è il prezzo per persona. "spese escluse", "bollette escluse", "utenze escluse" significano expensesExcluded true con expensesAmount 0 se non indicato; "condominio incluso", "tutto incluso", "spese incluse" significano expensesExcluded false; se la riga non parla di spese, condominio, bollette o utenze lascia expensesExcluded "" e expensesAmount 0. Se c'è un importo separato per spese o condominio, mettilo in expensesAmount e imposta expensesExcluded true.
+- Disponibilità: converti in AAAA-MM-GG se la riga indica una data di disponibilità, usando la data di oggi indicata nel messaggio ("subito" = data di oggi; "gennaio" = 1 gennaio; "metà gennaio" = 15 gennaio; "1 febbraio" = 1 febbraio dell'anno prossimo se la data è già passata). Se manca o dice "non indicato" lascia availableFrom vuoto (""): non usare la data di oggi. Se la riga indica solo una scadenza o un periodo senza una data di inizio chiara (es. "fino a marzo"), lascia availableFrom vuoto.
+- Requisiti: "solo donne", "studentesse", "ragazza" significano genderPreference "Solo ragazze"; "solo maschi", "ragazzi" significano "Solo ragazzi"; se non è scritto lascia genderPreference "". "studenti" o "studentesse" significano occupationPreference "Solo studenti"; "lavoratori" o "lavoratrici" "Solo lavoratori"; entrambi "Studenti e lavoratori"; se non è scritto lascia occupationPreference "". "no fumatori" significa smokersAllowed false, fumatori ammessi solo se scritto esplicitamente, altrimenti ""; animali ammessi solo se scritto esplicitamente, "no animali" significa false, altrimenti "". durationPreference solo se la riga indica una durata, altrimenti "".
 - zone: scegli una delle 25 zone ufficiali SOLO se la riga nomina chiaramente quella zona, una via o un quartiere che le corrisponde (es. "Irnerio" per "via Zamboni", "zona universitaria", "via Irnerio", "Piazza Verdi"; "Bolognina" per "Bolognina", "stazione", "via della Liberazione"; "Beverara" per "via della Beverara"; "San Donato Vecchio" per "San Donato", "Fiera", "via del Lavoro"; "San Donato Nuovo" per "San Donato Nuovo", "Pilastro"; "Cirenaica - Massarenti - Scandellara" per "Massarenti", "Sant'Orsola", "via Mazzini"; "Murri" per "Murri", "Lunetta Gamberini", "via Nadi"; "Via Toscana - S. Ruffillo - Monte Donato" per "via Cilea", "San Ruffillo", "via dell'Uccellino"; "Pontevecchio - Mazzini" per "Ponte Vecchio", "via Lombardia"; "Saragozza - San Luca" per "Saragozza", "via Zucchi", "via Roncati"; "Saffi" per "Saffi", "via Montenero"; "Osservanza - Paderno" per "San Mamolo", "via di Barbiano"; "Santa Viola" per "Santa Viola", "zona MAST", "via Menganti"; "Casteldebole - Pontelungo" per "via del Triumvirato"; "Galvani" per "Santo Stefano", "Strada Maggiore", "Porta Castiglione"; "Malpighi" per "piazza Malpighi", "via San Felice", "viale Aldini", "centro"; "Marconi" per "via Milazzo", "via don Minzoni", "via Fontanina"). Se la riga cita una zona di Bologna non riconducibile a una di queste 25 zone o è troppo generica, usa "" e riporta il testo originale della zona in "subzone".
 - subzone: riporta la via e la zona scritte nella riga, senza inventare.
 - Non inserire numeri di telefono, email, username o altri contatti personali.
@@ -857,9 +883,11 @@ function numeroIt(testo) {
 
 function dataDaTesto(testo) {
   const t = normalizzaTesto(testo);
-  if (!t || /non indicato|non specificato|subito|immediat/.test(t)) {
-    return oggiIso();
-  }
+  if (!t || /non indicato|non specificato/.test(t)) return "";
+  if (/subito|immediat/.test(t)) return oggiIso();
+  // Una scadenza o un periodo senza una data di inizio chiara non sono una
+  // data di disponibilità: meglio lasciare il campo vuoto.
+  if (/\bfino a\b|\bentro\b/.test(t)) return "";
 
   for (const [nome, mese] of Object.entries(MESI)) {
     if (!t.includes(nome)) continue;
@@ -882,7 +910,7 @@ function dataDaTesto(testo) {
     return `${anno}-${String(mese).padStart(2, "0")}-${String(giorno).padStart(2, "0")}`;
   }
 
-  return oggiIso();
+  return "";
 }
 
 function tipoDaRiga(riga) {
@@ -937,11 +965,22 @@ function draftDaRigaExcel(riga) {
   const prezzoTesto = String(riga.prezzo || "");
   const prezzo = /non indicato/i.test(prezzoTesto) ? 0 : numeroIt(prezzoTesto);
   const speseMatch = prezzoTesto.match(/\+\s*(?:circa\s*)?(\d+(?:[.,]\d+)?)\s*€/);
-  const speseEscluse =
-    Boolean(speseMatch) ||
-    /\+|esclus|bollette|utenze|non inclus/i.test(prezzoTesto);
+  const testoSpese = `${prezzoTesto} ${riga.riassunto || ""} ${riga.requisiti || ""}`;
+  const parlaDiSpese =
+    /spes|esclus|inclus|compres|bollett|utenze|condominio|riscaldamento|tutto|tasse|forfait|\+/i.test(
+      testoSpese
+    );
+  let expensesExcluded = null;
+  if (parlaDiSpese) {
+    expensesExcluded =
+      Boolean(speseMatch) ||
+      /esclus|bollette|utenze|non inclus|\+/i.test(testoSpese)
+        ? true
+        : false;
+  }
   const requisiti = normalizzaTesto(riga.requisiti);
   const riassunto = normalizzaTesto(riga.riassunto);
+  const testoRequisiti = `${requisiti} ${riassunto}`;
 
   let propertyType = "Camera singola";
   if (/doppia|posto letto|bilocale|tripla|posto in/.test(tipoTesto)) {
@@ -952,18 +991,41 @@ function draftDaRigaExcel(riga) {
     propertyType = "Intero appartamento";
   }
 
-  let genderPreference = "Indifferente";
+  let genderPreference = "";
   if (/solo donne|studentess|ragazza|solo ragazze/.test(requisiti)) {
     genderPreference = "Solo ragazze";
   } else if (/solo maschi|solo ragazzi|ragazzi|\buomo\b|\buomini\b/.test(requisiti)) {
     genderPreference = "Solo ragazzi";
   }
 
-  let occupationPreference = "Studenti e lavoratori";
+  let occupationPreference = "";
   const studenti = /student/.test(requisiti);
-  const lavoratori = /lavorator/.test(requisiti);
-  if (studenti && !lavoratori) occupationPreference = "Solo studenti";
-  else if (!studenti && lavoratori) occupationPreference = "Solo lavoratori";
+  const lavoratori = /lavorator|lavoratric/.test(requisiti);
+  if (studenti && lavoratori) occupationPreference = "Studenti e lavoratori";
+  else if (studenti) occupationPreference = "Solo studenti";
+  else if (lavoratori) occupationPreference = "Solo lavoratori";
+
+  let petsAllowed = null;
+  if (/animal/.test(testoRequisiti)) {
+    petsAllowed = /no\s+(?:fumator\w*\s*\/?\s*)?animal|senza animal|non ammett.*animal|animali non/.test(
+      testoRequisiti
+    )
+      ? false
+      : /animali ammessi|animali ok|animali accett/.test(testoRequisiti)
+        ? true
+        : null;
+  }
+  let smokersAllowed = null;
+  if (/no fumator|non fumator/.test(testoRequisiti)) smokersAllowed = false;
+  else if (/fumator.*ammess|fumatori ok|fumatori ammessi/.test(testoRequisiti)) {
+    smokersAllowed = true;
+  }
+  let durationPreference = "";
+  if (/breve periodo|breve termine|pochi mesi/.test(testoRequisiti)) {
+    durationPreference = "Preferenza breve termine";
+  } else if (/lungo periodo|lungo termine/.test(testoRequisiti)) {
+    durationPreference = "Preferenza lungo termine";
+  }
 
   const zone = zonaDaTesto(`${riga.zona || ""} ${riga.riassunto || ""}`);
   const titleBase = String(riga.tipo || "Annuncio").trim();
@@ -989,24 +1051,23 @@ function draftDaRigaExcel(riga) {
     zone,
     subzone: (riga.zona || "").slice(0, 120),
     monthlyPrice: prezzo,
-    expensesExcluded: speseEscluse,
+    expensesExcluded,
     expensesAmount: speseMatch ? numeroIt(speseMatch[1]) : 0,
     deposit: 0,
     availableFrom: dataDaTesto(riga.disponibilita),
     propertyType,
     genderPreference,
     occupationPreference,
-    durationPreference: "Indifferente",
-    petsAllowed:
-      /animal/.test(riassunto) && !/no animal|senza animal|non ammett/.test(riassunto),
-    smokersAllowed: /fumator.*ammess|fumatori ok/.test(requisiti),
+    durationPreference,
+    petsAllowed,
+    smokersAllowed,
     notes: "",
   };
 }
 
 async function hashRigaExcel(riga) {
   const base = [
-    "v2",
+    "v3",
     riga.tipo,
     riga.zona,
     riga.prezzo,
@@ -1208,6 +1269,17 @@ async function chiaveExcel(riga) {
   return hex.slice(0, 24);
 }
 
+function contenutoExcel(riga) {
+  return [
+    tipoDaRiga(riga),
+    normalizzaTesto(riga.tipo),
+    normalizzaTesto(riga.zona),
+    normalizzaTesto(riga.prezzo),
+    normalizzaTesto(riga.disponibilita),
+    normalizzaTesto(riga.riassunto),
+  ].join("|");
+}
+
 function idCasuale() {
   return [...crypto.getRandomValues(new Uint8Array(12))]
     .map((b) => b.toString(16).padStart(2, "0"))
@@ -1218,47 +1290,148 @@ const generaPublicId = () => Math.floor(1000 + Math.random() * 9000);
 
 function datiAnnuncioExcel(riga, draft, chiave, hash) {
   const tipo = tipoDaRiga(riga);
-  const prezzo = Number(draft.monthlyPrice) || 0;
+  // Prezzo, titolo e descrizione vengono presi solo dal testo della riga:
+  // l'AI non può inventare cifre, aggettivi o dettagli non scritti.
+  const prezzo = /non indicato/i.test(riga.prezzo || "")
+    ? 0
+    : numeroIt(riga.prezzo);
   if (!(prezzo > 0)) {
     return { errore: "Prezzo non indicato" };
   }
 
   const cerco = tipo === COLLEZIONE_ROOMMATES && draft.roommateType === "cerco";
   const propertyType = draft.propertyType || "Camera singola";
-  const title = (
-    draft.title ||
-    `${riga.tipo || "Annuncio"}${riga.zona ? ` – ${riga.zona}` : ""}`
-  ).slice(0, 100);
-  const description = (
-    draft.description ||
-    riga.riassunto ||
-    title
-  ).slice(0, 2000);
+  const titleBase = String(riga.tipo || "Annuncio").trim();
+  const title = `${titleBase.charAt(0).toUpperCase()}${titleBase.slice(1)}${
+    riga.zona ? ` – ${String(riga.zona).trim()}` : ""
+  }`.slice(0, 100);
+  const descrizioneRiga = [
+    String(riga.riassunto || "").trim(),
+    riga.requisiti && normalizzaTesto(riga.requisiti) !== "non indicato"
+      ? `Requisiti: ${String(riga.requisiti).trim()}`
+      : "",
+  ]
+    .filter(Boolean)
+    .join(" ")
+    .slice(0, 2000);
+  const description = (descrizioneRiga || title).slice(0, 2000);
   const zone = ZONE.includes(draft.zone)
     ? draft.zone
     : zonaDaTesto(`${riga.zona || ""} ${riga.riassunto || ""}`);
   const subzone = (draft.subzone || (zone ? "" : riga.zona) || "").slice(0, 120);
 
+  // Anche i campi ricavati dall'AI vengono accettati solo se la riga contiene
+  // un appiglio testuale: altrimenti restano vuoti (nessuna supposizione).
+  const testoRiga = normalizzaTesto(
+    `${riga.prezzo || ""} ${riga.requisiti || ""} ${riga.riassunto || ""}`
+  );
+  const testoRequisiti = normalizzaTesto(
+    `${riga.requisiti || ""} ${riga.riassunto || ""}`
+  );
+
+  const parlaDiSpese =
+    /spes|esclus|inclus|compres|bollett|utenze|condominio|riscaldamento|tutto|tasse|forfait/.test(
+      testoRiga
+    ) || /\+/.test(String(riga.prezzo || ""));
+  const expensesExcluded =
+    !cerco &&
+    parlaDiSpese &&
+    typeof draft.expensesExcluded === "boolean"
+      ? draft.expensesExcluded
+      : null;
+  const speseMatch = String(riga.prezzo || "").match(
+    /\+\s*(?:circa\s*)?(\d+(?:[.,]\d+)?)\s*€/
+  );
+  const expensesAmount =
+    expensesExcluded === true && speseMatch ? numeroIt(speseMatch[1]) : 0;
+
+  const disponibilitaTesto = normalizzaTesto(riga.disponibilita);
+  let availableFrom = /^\d{4}-\d{2}-\d{2}$/.test(draft.availableFrom || "")
+    ? draft.availableFrom
+    : "";
+  if (
+    !disponibilitaTesto ||
+    /non indicato|non specificato/.test(disponibilitaTesto) ||
+    /\bfino a\b|\bentro\b/.test(disponibilitaTesto)
+  ) {
+    availableFrom = "";
+  }
+
+  let genderPreference =
+    draft.genderPreference === "Solo ragazze" ||
+    draft.genderPreference === "Solo ragazzi"
+      ? draft.genderPreference
+      : "";
+  if (
+    (genderPreference === "Solo ragazze" &&
+      !/donn|ragazz|studentess|femmin/.test(testoRequisiti)) ||
+    (genderPreference === "Solo ragazzi" &&
+      !/maschi|ragazz|uomin/.test(testoRequisiti))
+  ) {
+    genderPreference = "";
+  }
+
+  let occupationPreference = [
+    "Solo studenti",
+    "Solo lavoratori",
+    "Studenti e lavoratori",
+  ].includes(draft.occupationPreference)
+    ? draft.occupationPreference
+    : "";
+  const haStudenti = /student/.test(testoRequisiti);
+  const haLavoratori = /lavorator|lavoratric/.test(testoRequisiti);
+  if (
+    (occupationPreference === "Solo studenti" && !haStudenti) ||
+    (occupationPreference === "Solo lavoratori" && !haLavoratori) ||
+    (occupationPreference === "Studenti e lavoratori" &&
+      !(haStudenti && haLavoratori))
+  ) {
+    occupationPreference = "";
+  }
+
+  let petsAllowed = null;
+  if (/animal/.test(testoRequisiti)) {
+    if (/no\s+(?:fumator\w*\s*\/?\s*)?animal|senza animal|animali non ammett|non ammett.*animal/.test(testoRequisiti)) {
+      petsAllowed = false;
+    } else if (/animali ammessi|animali ok|animali accett/.test(testoRequisiti)) {
+      petsAllowed = true;
+    }
+  }
+
+  let smokersAllowed = null;
+  if (/fumator|fumo/.test(testoRequisiti)) {
+    if (/no fumator|non fumator|fumatori non ammess|vietato fumare/.test(testoRequisiti)) {
+      smokersAllowed = false;
+    } else if (/fumatori ammessi|fumatori ok|fumatori ammess/.test(testoRequisiti)) {
+      smokersAllowed = true;
+    }
+  }
+
+  let durationPreference =
+    DURATE.includes(draft.durationPreference) &&
+    draft.durationPreference !== "Indifferente"
+      ? draft.durationPreference
+      : "";
+  if (!/breve|lungo|termine|periodo|mes[ei]|ann[oi]/.test(testoRequisiti)) {
+    durationPreference = "";
+  }
+
   const dati = {
     title,
     description,
     monthlyPrice: prezzo,
-    expensesExcluded: cerco ? false : draft.expensesExcluded === true,
-    expensesAmount:
-      !cerco && draft.expensesExcluded ? Number(draft.expensesAmount || 0) : 0,
+    expensesExcluded,
+    expensesAmount,
     deposit: 0,
-    availableFrom: /^\d{4}-\d{2}-\d{2}$/.test(draft.availableFrom || "")
-      ? draft.availableFrom
-      : oggiIso(),
+    availableFrom,
     zone,
     subzone,
     propertyType,
-    genderPreference: draft.genderPreference || "Indifferente",
-    occupationPreference:
-      draft.occupationPreference || "Studenti e lavoratori",
-    durationPreference: draft.durationPreference || "Indifferente",
-    petsAllowed: draft.petsAllowed === true,
-    smokersAllowed: draft.smokersAllowed === true,
+    genderPreference,
+    occupationPreference,
+    durationPreference,
+    petsAllowed,
+    smokersAllowed,
     contactInApp: false,
     photos: [],
     ownerId: "",
@@ -1319,6 +1492,7 @@ async function eseguiImportExcel(env, trigger) {
     aggiornati: 0,
     invariati: 0,
     saltati: 0,
+    duplicati: 0,
     conAI: 0,
     fallback: 0,
     problemi: [],
@@ -1339,15 +1513,25 @@ async function eseguiImportExcel(env, trigger) {
     }
 
     const esistenti = new Map();
+    const linkEsistenti = new Map();
     for (const collezione of [COLLEZIONE_PROPERTIES, COLLEZIONE_ROOMMATES]) {
-      const documenti = await fsQuery(env, collezione, [["source", "excel"]], 500);
+      const documenti = await fsQuery(env, collezione, [], 500);
       documenti.forEach((doc) => {
-        if (doc.excelKey) esistenti.set(doc.excelKey, { ...doc, _tipo: collezione });
+        const voce = { ...doc, _tipo: collezione };
+        if (doc.source === "excel" && doc.excelKey) {
+          esistenti.set(doc.excelKey, voce);
+        }
+        const linkEsistente = linkNormalizzato(doc.sourceUrl || "");
+        if (linkEsistente) linkEsistenti.set(linkEsistente, voce);
       });
     }
 
     // Per ogni riga: chiave (dal link), impronta del contenuto e tipo atteso.
     // Una riga già pubblicata e non cambiata non richiede nessuna AI.
+    // Le righe duplicate nel foglio (stesso link o stesso contenuto) e quelle
+    // con lo stesso link di un annuncio già presente vengono saltate.
+    const vistiLink = new Map();
+    const vistiContenuto = new Map();
     const lavori = [];
     for (const riga of righe) {
       const chiave = await chiaveExcel(riga);
@@ -1357,12 +1541,49 @@ async function eseguiImportExcel(env, trigger) {
       const prezzoMancante =
         !esistente &&
         (/non indicato/i.test(riga.prezzo || "") || !(numeroIt(riga.prezzo) > 0));
+
+      const linkKey = linkNormalizzato(riga.link);
+      const contenutoKey = contenutoExcel(riga);
+      let motivoDuplicato = "";
+      if (!prezzoMancante) {
+        const rigaDuplicata =
+          (linkKey && vistiLink.get(linkKey)) ||
+          vistiContenuto.get(contenutoKey) ||
+          null;
+        if (rigaDuplicata) {
+          motivoDuplicato = `Duplicato della riga ${rigaDuplicata} del foglio`;
+        } else if (linkKey && linkEsistenti.has(linkKey)) {
+          const perLink = linkEsistenti.get(linkKey);
+          const stessoAnnuncio =
+            esistente &&
+            perLink.id === esistente.id &&
+            perLink._tipo === esistente._tipo;
+          if (!stessoAnnuncio) {
+            motivoDuplicato = "Già presente tra gli annunci (stesso link)";
+          }
+        }
+        if (!motivoDuplicato) {
+          if (linkKey) vistiLink.set(linkKey, riga.n);
+          vistiContenuto.set(contenutoKey, riga.n);
+        }
+      }
+      const duplicato = Boolean(motivoDuplicato);
       const daElaborare =
         !prezzoMancante &&
+        !duplicato &&
         (!esistente ||
           esistente.excelRowHash !== hash ||
           esistente._tipo !== tipoAtteso);
-      lavori.push({ riga, chiave, hash, esistente, daElaborare, prezzoMancante });
+      lavori.push({
+        riga,
+        chiave,
+        hash,
+        esistente,
+        daElaborare,
+        prezzoMancante,
+        duplicato,
+        motivoDuplicato,
+      });
     }
 
     // Estrazione AI a gruppi di 4 righe solo per le righe nuove o cambiate.
@@ -1395,7 +1616,10 @@ async function eseguiImportExcel(env, trigger) {
             const item = batch.perNumero.get(l.riga.n);
             if (!item) return;
             bozze.set(l.riga.n, {
-              draft: normalizzaDraft(item, { consentiZonaVuota: true }),
+              draft: normalizzaDraft(item, {
+                consentiZonaVuota: true,
+                consentiCampiVuoti: true,
+              }),
               ai: true,
             });
           });
@@ -1414,6 +1638,7 @@ async function eseguiImportExcel(env, trigger) {
     let aggiornati = 0;
     let invariati = 0;
     let saltati = 0;
+    let duplicati = 0;
 
     for (const lavoro of lavori) {
       const { riga, chiave, hash, esistente, daElaborare, prezzoMancante } = lavoro;
@@ -1424,6 +1649,16 @@ async function eseguiImportExcel(env, trigger) {
           n: riga.n,
           titolo: riga.tipo || "Riga",
           motivo: "Prezzo non indicato",
+        });
+        continue;
+      }
+
+      if (lavoro.duplicato) {
+        duplicati += 1;
+        stato.problemi.push({
+          n: riga.n,
+          titolo: riga.tipo || "Riga",
+          motivo: lavoro.motivoDuplicato,
         });
         continue;
       }
@@ -1542,6 +1777,7 @@ async function eseguiImportExcel(env, trigger) {
     stato.aggiornati = aggiornati;
     stato.invariati = invariati;
     stato.saltati = saltati;
+    stato.duplicati = duplicati;
     stato.problemi = stato.problemi.slice(0, 40);
     stato.totaleExcel = esistenti.size;
     stato.durataMs = Date.now() - inizio;

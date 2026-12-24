@@ -121,13 +121,16 @@ function prezzoAnnuncio(a, tipo) {
   return `€ ${totaleMensile(a)}/mese`;
 }
 
-function MappaAnnunci({ annunci = [], tipo }) {
+function MappaAnnunci({ annunci = [], tipo, singolo = false }) {
   const divRef = useRef(null);
   const mappaRef = useRef(null);
   const gruppoRef = useRef(null);
   const zonaAttivaRef = useRef(null);
   const evidenziaRef = useRef(null);
   const timerTapRef = useRef(null);
+  const [zonaIniziale] = useState(() =>
+    singolo ? ZONE.find((z) => z.nome === annunci[0]?.zone) || null : null
+  );
   const [senzaAperto, setSenzaAperto] = useState(false);
 
   // Annunci senza una posizione valida tra le zone della mappa.
@@ -256,6 +259,14 @@ function MappaAnnunci({ annunci = [], tipo }) {
 
     const adatta = () => {
       mappa.invalidateSize();
+      if (zonaIniziale) {
+        const [minLat, maxLat, minLng, maxLng] = zonaIniziale.bbox;
+        mappa.fitBounds(
+          L.latLngBounds([minLat, minLng], [maxLat, maxLng]),
+          { padding: [16, 16], maxZoom: 14 }
+        );
+        return;
+      }
       mappa.fitBounds(LIMITI_MAPPA, { padding: [2, 2], maxZoom: 13 });
     };
     const timer = window.setTimeout(adatta, 150);
@@ -274,7 +285,7 @@ function MappaAnnunci({ annunci = [], tipo }) {
       mappaRef.current = null;
       gruppoRef.current = null;
     };
-  }, []);
+  }, [zonaIniziale]);
 
   useEffect(() => {
     const gruppo = gruppoRef.current;
@@ -328,24 +339,32 @@ function MappaAnnunci({ annunci = [], tipo }) {
         link.rel = "noreferrer";
         link.textContent = "Apri annuncio";
 
-        popup.append(titolo, prezzo, zonaTesto, link);
+        if (singolo) {
+          popup.append(titolo, prezzo, zonaTesto);
+        } else {
+          popup.append(titolo, prezzo, zonaTesto, link);
+        }
 
         L.marker([lat, lng], { icon: icona }).bindPopup(popup).addTo(gruppo);
       });
     });
-  }, [annunci, tipo]);
+  }, [annunci, tipo, singolo]);
 
   return (
     <div className="mappa-pubblica">
-      <h2 className="sezione__titolo">🗺 Mappa annunci</h2>
+      <h2 className="sezione__titolo">
+        {singolo ? "🗺 Posizione sulla mappa" : "🗺 Mappa annunci"}
+      </h2>
       <p className="tenue">
-        Posizioni approssimative per zona. L&apos;indirizzo esatto è visibile
-        solo agli amministratori.
+        {singolo
+          ? "Posizione approssimativa per zona."
+          : "Posizioni approssimative per zona."}{" "}
+        L&apos;indirizzo esatto è visibile solo agli amministratori.
       </p>
       <div className="mappa-pubblica__canvas-wrap">
         <div className="mappa-pubblica__canvas" ref={divRef} />
 
-        {senzaPosizione.length > 0 && (
+        {!singolo && senzaPosizione.length > 0 && (
           <div className="mappa-pubblica__senza">
             {senzaAperto && (
               <div
@@ -395,22 +414,28 @@ function MappaAnnunci({ annunci = [], tipo }) {
         )}
       </div>
 
-      <ul className="mappa-pubblica__legenda" aria-label="Zone della mappa">
-        {ZONE_MAPPA.map((z) => {
-          const n = conteggi[z.nome] || 0;
-          return (
-            <li key={z.nome} className={n === 0 ? "is-vuota" : undefined}>
-              <span
-                className="mappa-pubblica__legenda-colore"
-                style={{ background: z.colore }}
-                aria-hidden="true"
-              />
-              {z.nome}
-              <span className="mappa-pubblica__legenda-n">{n}</span>
-            </li>
-          );
-        })}
-      </ul>
+      {singolo && senzaPosizione.length > 0 && (
+        <p className="tenue">Posizione non indicata per questo annuncio.</p>
+      )}
+
+      {!singolo && (
+        <ul className="mappa-pubblica__legenda" aria-label="Zone della mappa">
+          {ZONE_MAPPA.map((z) => {
+            const n = conteggi[z.nome] || 0;
+            return (
+              <li key={z.nome} className={n === 0 ? "is-vuota" : undefined}>
+                <span
+                  className="mappa-pubblica__legenda-colore"
+                  style={{ background: z.colore }}
+                  aria-hidden="true"
+                />
+                {z.nome}
+                <span className="mappa-pubblica__legenda-n">{n}</span>
+              </li>
+            );
+          })}
+        </ul>
+      )}
 
       {annunci.length === 0 && (
         <p className="tenue">Nessun annuncio da mostrare sulla mappa.</p>

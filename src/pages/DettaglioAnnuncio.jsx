@@ -9,6 +9,7 @@ import { ListingInfo, StatoRiga } from "../components/ListingCard";
 import AzioniAnnuncio from "../components/AzioniAnnuncio";
 import Suggerimenti from "../components/Suggerimenti";
 import Recensioni, { ValutazioneSintetica } from "../components/Recensioni";
+import MappaAnnunci from "../components/MappaAnnunci";
 import useFavorites from "../hooks/useFavorites";
 import { PROPERTIES } from "../utils/helpers";
 
@@ -142,6 +143,8 @@ function DettaglioAnnuncio({ tipo = PROPERTIES }) {
           </div>
         </div>
       </div>
+
+      <MappaAnnunci annunci={[annuncio]} tipo={tipo} singolo />
 
       {!ospite && !esterno && (
         <Recensioni userId={annuncio.ownerId} puoiRecensire={approvata} />

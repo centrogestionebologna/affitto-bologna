@@ -606,8 +606,8 @@ function ExcelAdmin() {
               <p className="tenue">
                 Righe nel foglio: {stato.righe} · nuovi: {stato.creati} ·
                 aggiornati: {stato.aggiornati} · invariati: {stato.invariati} ·
-                saltati: {stato.saltati} · annunci Excel pubblicati:{" "}
-                {stato.totaleExcel}
+                duplicati: {stato.duplicati || 0} · saltati: {stato.saltati} ·
+                annunci Excel pubblicati: {stato.totaleExcel}
                 {stato.modello ? ` · modello AI: ${stato.modello}` : ""}
               </p>
             )}

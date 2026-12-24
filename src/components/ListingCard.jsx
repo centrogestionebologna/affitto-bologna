@@ -38,19 +38,30 @@ export function ListingInfo({ a, tipo, anteprima = false }) {
   const nuovoCerco = cerco && Boolean(a.selfInfo);
   const righeChiSono = cerco ? chiSono(a) : [];
 
+  const speseQuantificate = Number(a.expensesAmount) > 0;
   const prezzo = cerco ? (
     <p className="info__prezzo">
       <strong>Budget: € {a.monthlyPrice}/mese</strong>
     </p>
-  ) : a.expensesExcluded ? (
+  ) : a.expensesExcluded === true ? (
     <p className="info__prezzo">
-      € {a.monthlyPrice}/mese + € {a.expensesAmount} spese
-      {" → "}
-      <strong>Totale: € {totaleMensile(a)}/mese</strong>
+      € {a.monthlyPrice}/mese
+      {speseQuantificate ? (
+        <>
+          {" "}+ € {a.expensesAmount} spese{" → "}
+          <strong>Totale: € {totaleMensile(a)}/mese</strong>
+        </>
+      ) : (
+        <> + spese escluse</>
+      )}
+    </p>
+  ) : a.expensesExcluded === false ? (
+    <p className="info__prezzo">
+      <strong>€ {a.monthlyPrice}/mese (spese incluse)</strong>
     </p>
   ) : (
     <p className="info__prezzo">
-      <strong>€ {a.monthlyPrice}/mese (spese incluse)</strong>
+      <strong>€ {a.monthlyPrice}/mese</strong>
     </p>
   );
 
@@ -61,13 +72,25 @@ export function ListingInfo({ a, tipo, anteprima = false }) {
     </p>
   );
 
-  const genere = (
-    <p>
-      {a.genderPreference === "Solo ragazze" && <>🩷 Genere: Solo ragazze</>}
-      {a.genderPreference === "Solo ragazzi" && <>💙 Genere: Solo ragazzi</>}
-      {a.genderPreference === "Indifferente" && <>🤍 Genere: Indifferente</>}
-    </p>
-  );
+  const genereTesto =
+    a.genderPreference === "Solo ragazze"
+      ? "🩷 Genere: Solo ragazze"
+      : a.genderPreference === "Solo ragazzi"
+        ? "💙 Genere: Solo ragazzi"
+        : a.genderPreference === "Indifferente"
+          ? "🤍 Genere: Indifferente"
+          : "";
+  const genere = genereTesto ? <p>{genereTesto}</p> : null;
+
+  const dataTesto = a.availableFrom
+    ? `${cerco ? "Cerco da" : "Disponibile dal"} ${a.availableFrom}`
+    : "";
+  const durataTesto = a.durationPreference
+    ? a.durationPreference === "Indifferente"
+      ? "Durata indifferente"
+      : a.durationPreference
+    : "";
+  const quando = [dataTesto, durataTesto].filter(Boolean).join(" • ");
 
   const deposito = a.deposit > 0 && <p>🔒 Deposito cauzionale: € {a.deposit}</p>;
 
@@ -104,13 +127,7 @@ export function ListingInfo({ a, tipo, anteprima = false }) {
 
       {deposito}
 
-      <p>
-        📅 {cerco ? "Cerco da" : "Disponibile dal"} {a.availableFrom}
-        {" • "}
-        {a.durationPreference === "Indifferente"
-          ? "Durata indifferente"
-          : a.durationPreference}
-      </p>
+      {quando && <p>📅 {quando}</p>}
 
       {posizione}
 
@@ -126,17 +143,25 @@ export function ListingInfo({ a, tipo, anteprima = false }) {
         righeChiSono.length > 0 && <p>🙋 Chi sono: {righeChiSono.join(" • ")}</p>
       ) : (
         <>
-          <p>
-            {a.occupationPreference === "Solo studenti" && <>🎓 Solo studenti</>}
-            {a.occupationPreference === "Solo lavoratori" && <>💼 Solo lavoratori</>}
-            {a.occupationPreference === "Studenti e lavoratori" && (
-              <>🎓💼 Studenti e lavoratori</>
-            )}
-          </p>
+          {["Solo studenti", "Solo lavoratori", "Studenti e lavoratori"].includes(
+            a.occupationPreference
+          ) && (
+            <p>
+              {a.occupationPreference === "Solo studenti" && <>🎓 Solo studenti</>}
+              {a.occupationPreference === "Solo lavoratori" && <>💼 Solo lavoratori</>}
+              {a.occupationPreference === "Studenti e lavoratori" && (
+                <>🎓💼 Studenti e lavoratori</>
+              )}
+            </p>
+          )}
 
-          <p>{a.petsAllowed ? "🐶 Animali ammessi" : "🚫 Animali non ammessi"}</p>
+          {typeof a.petsAllowed === "boolean" && (
+            <p>{a.petsAllowed ? "🐶 Animali ammessi" : "🚫 Animali non ammessi"}</p>
+          )}
 
-          <p>{a.smokersAllowed ? "🚬 Fumatori ammessi" : "🚭 Non fumatori"}</p>
+          {typeof a.smokersAllowed === "boolean" && (
+            <p>{a.smokersAllowed ? "🚬 Fumatori ammessi" : "🚭 Non fumatori"}</p>
+          )}
         </>
       )}
     </div>

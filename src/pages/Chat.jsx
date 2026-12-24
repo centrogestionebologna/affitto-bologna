@@ -569,23 +569,6 @@ useEffect(() => {
   return (
     <section className={"chat" + (tastiera ? " chat--tastiera" : "")}>
 
-      <div className="chat__campanella-wrap">
-        <button
-          type="button"
-          className="chat__campanella"
-          onClick={clicNotifiche}
-          aria-label="Notifiche della chat"
-          title="Notifiche della chat"
-        >
-          🔔
-        </button>
-        {avvisoNotifiche && (
-          <p className="chat__avviso-notifiche" role="status">
-            {avvisoNotifiche}
-          </p>
-        )}
-      </div>
-
       {impostazioni.avviso && (
         <p className="chat__avviso">📌 {impostazioni.avviso}</p>
       )}
@@ -684,7 +667,25 @@ useEffect(() => {
 )}
 
 
-      <div className="chat__lista" ref={listaRef} onScroll={onScroll}>
+      <div className="chat__lista-wrap">
+        <div className="chat__campanella-wrap">
+          <button
+            type="button"
+            className="chat__campanella"
+            onClick={clicNotifiche}
+            aria-label="Notifiche della chat"
+            title="Notifiche della chat"
+          >
+            🔔
+          </button>
+          {avvisoNotifiche && (
+            <p className="chat__avviso-notifiche" role="status">
+              {avvisoNotifiche}
+            </p>
+          )}
+        </div>
+
+        <div className="chat__lista" ref={listaRef} onScroll={onScroll}>
         {errore && <p className="alert alert--errore">{errore}</p>}
 
         {messaggi.length === 0 && !errore && (
@@ -897,6 +898,7 @@ useEffect(() => {
             </div>
           );
         })}
+        </div>
       </div>
 
 {puoScrivere ? (
