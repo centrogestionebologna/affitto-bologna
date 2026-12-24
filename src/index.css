@@ -1129,6 +1129,17 @@ textarea:focus {
   background: #d3efe2;
 }
 
+.msg--eliminato {
+  background: #eef0ef;
+  color: var(--tenue);
+  box-shadow: none;
+}
+
+.msg__testo--eliminato {
+  color: var(--tenue);
+  font-style: italic;
+}
+
 .msg__nome {
   display: block;
   font-size: 0.78rem;

@@ -19,7 +19,8 @@ import { auth, db } from "../firebase";
 import useUtente from "../hooks/useUtente";
 import { registraAccesso } from "../services/statistiche";
 import { archiviaEdEliminaMessaggio } from "../services/chat";
-import { pubblicaAnnuncioOspiteDaMessaggio } from "../services/ospiti";
+import { pubblicaAnnuncioDaMessaggio } from "../services/sincronia";
+import { ricordaAnnuncioOspiteLocale } from "../services/ospiti";
 import {
   ROOMMATES,
   nomePubblico,
@@ -295,13 +296,26 @@ const [indiceFissato, setIndiceFissato] = useState(0);
       await batch.commit();
       setTesto("");
 
-      // Un annuncio scritto da un ospite viene estratto con AI e pubblicato
-      // tra gli annunci; l'invio del messaggio non dipende da questo passaggio.
-      if (!utente) {
-        pubblicaAnnuncioOspiteDaMessaggio(messaggioRef.id).catch((error) => {
-          console.error("Pubblicazione annuncio ospite non riuscita", error);
+      // Ogni messaggio viene esaminato dall'AI: se è un annuncio viene
+      // pubblicato tra gli annunci del sistema. L'invio non dipende da questo.
+      pubblicaAnnuncioDaMessaggio(messaggioRef.id)
+        .then((risultato) => {
+          if (risultato?.pubblicato && risultato.guest && risultato.token) {
+            ricordaAnnuncioOspiteLocale({
+              id: risultato.listingId,
+              tipo: risultato.listingType,
+              token: risultato.token,
+              title: risultato.listingTitle,
+              createdAt: Date.now(),
+            });
+          }
+        })
+        .catch((error) => {
+          console.warn(
+            "Pubblicazione annuncio da chat non riuscita:",
+            error.message
+          );
         });
-      }
     } catch (error) {
       console.error(error);
       setErrore(
@@ -704,6 +718,30 @@ useEffect(() => {
             ) : null;
 
           const puoEliminare = isAdmin || (Boolean(uid) && m.senderId === uid);
+
+          if (m.deleted === true) {
+            return (
+              <div
+                className="chat__riga chat__riga--eliminata"
+                key={m.id}
+                ref={(elemento) => {
+                  if (elemento) {
+                    messaggiRef.current[m.id] = elemento;
+                  } else {
+                    delete messaggiRef.current[m.id];
+                  }
+                }}
+              >
+                {separatore}
+                <div className="msg msg--eliminato">
+                  <span className="msg__testo msg__testo--eliminato">
+                    questo messaggio è stato eliminato
+                  </span>
+                  <span className="msg__ora">{ora(data)}</span>
+                </div>
+              </div>
+            );
+          }
 
           if (m.type === "listing") {
             return (

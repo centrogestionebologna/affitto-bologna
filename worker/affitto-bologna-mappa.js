@@ -27,8 +27,8 @@ const USER_AGENT =
 
 const MODELLI_AI = [
   "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
-  "@cf/meta/llama-3.1-8b-instruct-fast",
-  "@cf/meta/llama-3.2-3b-instruct",
+  "@cf/meta/llama-4-scout-17b-16e-instruct",
+  "@cf/mistralai/mistral-small-3.1-24b-instruct",
 ];
 
 const ZONE = [
@@ -94,9 +94,9 @@ function rispostaJson(dati, stato = 200) {
 }
 
 // ---------------------------------------------------------------------------
-// Autenticazione admin tramite Firebase ID token
+// Autenticazione tramite Firebase ID token
 // ---------------------------------------------------------------------------
-async function verificaAdmin(request, env) {
+async function verificaUtente(request, env) {
   const header = request.headers.get("authorization") || "";
   const idToken = header.startsWith("Bearer ") ? header.slice(7).trim() : "";
 
@@ -104,7 +104,7 @@ async function verificaAdmin(request, env) {
     return { errore: rispostaJson({ ok: false, error: "Accesso richiesto." }, 401) };
   }
 
-  let uid = "";
+  let uid;
   try {
     const apiKey = env.FIREBASE_API_KEY || FIREBASE_API_KEY;
     const lookup = await fetch(
@@ -136,36 +136,41 @@ async function verificaAdmin(request, env) {
     };
   }
 
+  let profilo;
   try {
-    const profilo = await fetch(`${FIRESTORE_BASE}/users/${uid}`, {
+    const risposta = await fetch(`${FIRESTORE_BASE}/users/${uid}`, {
       headers: { authorization: `Bearer ${idToken}` },
     });
 
-    if (!profilo.ok) {
+    if (!risposta.ok) {
       return {
-        errore: rispostaJson(
-          { ok: false, error: "Area riservata agli amministratori." },
-          403
-        ),
+        errore: rispostaJson({ ok: false, error: "Profilo non disponibile." }, 403),
       };
     }
 
-    const doc = await profilo.json();
-    if (doc.fields?.role?.stringValue !== "admin") {
-      return {
-        errore: rispostaJson(
-          { ok: false, error: "Area riservata agli amministratori." },
-          403
-        ),
-      };
-    }
+    const doc = await risposta.json();
+    profilo = fromFields(doc.fields || {});
   } catch {
     return {
       errore: rispostaJson({ ok: false, error: "Permesso non verificabile." }, 403),
     };
   }
 
-  return { uid };
+  return { uid, profilo };
+}
+
+async function verificaAdmin(request, env) {
+  const utente = await verificaUtente(request, env);
+  if (utente.errore) return utente;
+  if (utente.profilo?.role !== "admin") {
+    return {
+      errore: rispostaJson(
+        { ok: false, error: "Area riservata agli amministratori." },
+        403
+      ),
+    };
+  }
+  return utente;
 }
 
 // ---------------------------------------------------------------------------
@@ -217,6 +222,354 @@ async function leggiMessaggioOspite(messageId, env) {
   if (!guest || type !== "user" || !text.trim()) return null;
 
   return { id: messageId, text };
+}
+
+// ---------------------------------------------------------------------------
+// Sincronizzazione chat <-> annunci
+// ---------------------------------------------------------------------------
+const TESTO_MESSAGGIO_ELIMINATO = "questo messaggio è stato eliminato";
+
+function tokenOspiteWorker() {
+  return [...crypto.getRandomValues(new Uint8Array(24))]
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+}
+
+// Trasforma in "messaggio eliminato" tutti i messaggi collegati a un annuncio
+// eliminato e li archivia in deletedMessages.
+async function sincronizzaEliminazioneAnnuncio(
+  env,
+  listingId,
+  listingType,
+  deletedBy = "sistema"
+) {
+  if (!/^[A-Za-z0-9_-]{1,128}$/.test(String(listingId || ""))) return 0;
+  if (
+    listingType !== COLLEZIONE_PROPERTIES &&
+    listingType !== COLLEZIONE_ROOMMATES
+  ) {
+    return 0;
+  }
+
+  const adesso = new Date();
+  const messaggi = await fsQuery(
+    env,
+    "chatMessages",
+    [["listingId", listingId]],
+    100
+  );
+  const writes = [];
+  let aggiornati = 0;
+
+  for (const messaggio of messaggi) {
+    if (messaggio.deleted === true) continue;
+    if (messaggio.listingType && messaggio.listingType !== listingType) continue;
+
+    const dataOriginale = messaggio.createdAt
+      ? new Date(messaggio.createdAt)
+      : null;
+
+    writes.push({
+      update: {
+        name: nomeDocumento(env, `deletedMessages/${idCasuale()}`),
+        fields: toFields({
+          originalId: messaggio.id,
+          type: messaggio.type || "user",
+          text: messaggio.text || "",
+          event: messaggio.event || "",
+          listingId: messaggio.listingId || "",
+          listingType: messaggio.listingType || "",
+          listingTitle: messaggio.listingTitle || "",
+          senderId: messaggio.senderId || "",
+          senderName: messaggio.senderName || "",
+          senderRole: messaggio.senderRole || "user",
+          guest: messaggio.guest === true || !messaggio.senderId,
+          hasContact: messaggio.hasContact === true,
+          originalCreatedAt:
+            dataOriginale && !Number.isNaN(dataOriginale.getTime())
+              ? dataOriginale
+              : null,
+          deletedAt: adesso,
+          deletedBy,
+        }),
+      },
+      currentDocument: { exists: false },
+    });
+
+    const campi = {
+      deleted: true,
+      deletedAt: adesso,
+      deletedBy,
+      text: TESTO_MESSAGGIO_ELIMINATO,
+      hasContact: false,
+      hasLink: false,
+    };
+    writes.push({
+      update: {
+        name: nomeDocumento(env, `chatMessages/${messaggio.id}`),
+        fields: toFields(campi),
+      },
+      updateMask: { fieldPaths: Object.keys(campi) },
+    });
+    writes.push({
+      delete: nomeDocumento(env, `chatContacts/${messaggio.id}`),
+    });
+    writes.push({
+      delete: nomeDocumento(env, `chatLinks/${messaggio.id}`),
+    });
+    writes.push({
+      delete: nomeDocumento(env, `chatPins/${messaggio.id}`),
+    });
+    aggiornati += 1;
+  }
+
+  await fsCommit(env, writes);
+  return aggiornati;
+}
+
+// Controlla i messaggi della chat che puntano a un annuncio non più esistente.
+async function sincronizzaChatOrfani(env) {
+  const messaggi = await fsQuery(env, "chatMessages", [], 1000);
+  const visti = new Set();
+  let aggiornati = 0;
+
+  for (const messaggio of messaggi) {
+    if (!messaggio.listingId || messaggio.deleted === true) continue;
+    const tipo = messaggio.listingType;
+    if (
+      tipo !== COLLEZIONE_PROPERTIES &&
+      tipo !== COLLEZIONE_ROOMMATES
+    ) {
+      continue;
+    }
+    const chiave = `${tipo}/${messaggio.listingId}`;
+    if (visti.has(chiave)) continue;
+    visti.add(chiave);
+
+    const esistente = await fsLeggiDocumento(env, chiave);
+    if (!esistente) {
+      aggiornati += await sincronizzaEliminazioneAnnuncio(
+        env,
+        messaggio.listingId,
+        tipo,
+        "sistema"
+      );
+    }
+  }
+
+  return aggiornati;
+}
+
+// Estrae con AI i dati da un messaggio della chat e pubblica l'annuncio.
+async function pubblicaAnnuncioDaChat(env, messageId, senderId, guest) {
+  for (const collezione of [COLLEZIONE_PROPERTIES, COLLEZIONE_ROOMMATES]) {
+    const trovati = await fsQuery(
+      env,
+      collezione,
+      [["sourceMessageId", messageId]],
+      2
+    );
+    if (trovati.length > 0) {
+      return {
+        pubblicato: false,
+        motivo: "Annuncio già pubblicato",
+        listingId: trovati[0].id,
+        listingType: collezione,
+      };
+    }
+  }
+
+  const messaggio = await fsLeggiDocumento(env, `chatMessages/${messageId}`);
+  if (!messaggio) {
+    return { errore: "Messaggio non trovato.", stato: 404 };
+  }
+  if (
+    messaggio.listingId &&
+    (messaggio.listingType === COLLEZIONE_PROPERTIES ||
+      messaggio.listingType === COLLEZIONE_ROOMMATES)
+  ) {
+    return {
+      pubblicato: false,
+      motivo: "Annuncio già pubblicato",
+      listingId: messaggio.listingId,
+      listingType: messaggio.listingType,
+    };
+  }
+
+  const testo = String(messaggio.text || "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 3000);
+  if (!testo) return { pubblicato: false, motivo: "Messaggio vuoto." };
+
+  let draft;
+  let modello;
+  try {
+    const esito = await estraiConAI(env, testo, {
+      consentiZonaVuota: true,
+      consentiCampiVuoti: true,
+    });
+    draft = esito.draft;
+    modello = esito.modello;
+  } catch (erroreAI) {
+    // Se l'AI non è disponibile (es. quota giornaliera esaurita), prova con
+    // l'estrazione di riserva solo sui messaggi che sembrano annunci chiari.
+    console.warn(
+      "Estrazione AI da chat non riuscita, uso la conversione di riserva:",
+      erroreAI.message
+    );
+    const fallback = estraiAnnuncioChatDeterministico(testo);
+    if (!fallback) {
+      return {
+        pubblicato: false,
+        motivo: "Messaggio non riconosciuto come annuncio.",
+        modello: "fallback",
+      };
+    }
+    draft = normalizzaDraft(fallback, {
+      consentiZonaVuota: true,
+      consentiCampiVuoti: true,
+    });
+    modello = "fallback";
+  }
+  const tipo = draft.listingType;
+  const prezzo = Number(draft.monthlyPrice);
+  if (
+    (tipo !== COLLEZIONE_PROPERTIES && tipo !== COLLEZIONE_ROOMMATES) ||
+    !(prezzo > 0)
+  ) {
+    return {
+      pubblicato: false,
+      motivo: "Il messaggio non è un annuncio pubblicabile.",
+      modello,
+    };
+  }
+
+  const cerco = tipo === COLLEZIONE_ROOMMATES && draft.roommateType === "cerco";
+  const propertyType = TIPOLOGIE.includes(draft.propertyType)
+    ? draft.propertyType
+    : "Camera singola";
+  const adesso = new Date();
+  const dati = {
+    title: (draft.title || "Annuncio da chat").slice(0, 100),
+    description: (draft.description || testo).slice(0, 2000),
+    monthlyPrice: prezzo,
+    expensesExcluded:
+      !cerco && typeof draft.expensesExcluded === "boolean"
+        ? draft.expensesExcluded
+        : null,
+    expensesAmount:
+      !cerco && draft.expensesExcluded === true
+        ? Number(draft.expensesAmount || 0)
+        : 0,
+    deposit: cerco ? 0 : Number(draft.deposit || 0),
+    availableFrom: /^\d{4}-\d{2}-\d{2}$/.test(draft.availableFrom || "")
+      ? draft.availableFrom
+      : oggiIso(),
+    zone: ZONE.includes(draft.zone) ? draft.zone : "",
+    subzone: (draft.subzone || "").slice(0, 120),
+    propertyType,
+    genderPreference: ["Solo ragazze", "Solo ragazzi", "Indifferente"].includes(
+      draft.genderPreference
+    )
+      ? draft.genderPreference
+      : "Indifferente",
+    occupationPreference: [
+      "Solo studenti",
+      "Solo lavoratori",
+      "Studenti e lavoratori",
+    ].includes(draft.occupationPreference)
+      ? draft.occupationPreference
+      : "Studenti e lavoratori",
+    durationPreference: DURATE.includes(draft.durationPreference)
+      ? draft.durationPreference
+      : "Indifferente",
+    petsAllowed: draft.petsAllowed === true,
+    smokersAllowed: draft.smokersAllowed === true,
+    photos: [],
+    contactInApp: false,
+    ownerId: senderId || "",
+    guest,
+    source: "chat",
+    sourceMessageId: messageId,
+    sourceName: "Chat",
+  };
+
+  if (tipo === COLLEZIONE_ROOMMATES) {
+    dati.roommateType = cerco ? "cerco" : "offro";
+    dati.propertyTypes = [propertyType];
+    if (cerco) {
+      dati.selfInfo = {
+        gender: "",
+        occupation: "",
+        smoker: false,
+        pets: false,
+      };
+      dati.hiddenFields = ["gender", "occupation", "smoker", "pets"];
+    }
+  }
+
+  const listingId = idCasuale();
+  const completo = {
+    ...dati,
+    publicId: generaPublicId(),
+    status: "active",
+    verified: false,
+    reportsCount: 0,
+    likes: 0,
+    dislikes: 0,
+    createdAt: adesso,
+    updatedAt: adesso,
+  };
+
+  const writes = [
+    {
+      update: {
+        name: nomeDocumento(env, `${tipo}/${listingId}`),
+        fields: toFields(completo),
+      },
+    },
+    {
+      update: {
+        name: nomeDocumento(env, `chatMessages/${messageId}`),
+        fields: toFields({
+          listingId,
+          listingType: tipo,
+          listingTitle: completo.title,
+        }),
+      },
+      updateMask: {
+        fieldPaths: ["listingId", "listingType", "listingTitle"],
+      },
+    },
+  ];
+
+  let token = "";
+  if (guest) {
+    token = tokenOspiteWorker();
+    writes.push({
+      update: {
+        name: nomeDocumento(env, `guestListingSecrets/${listingId}`),
+        fields: toFields({
+          listingId,
+          token,
+          deleted: false,
+          createdAt: adesso,
+        }),
+      },
+    });
+  }
+
+  await fsCommit(env, writes);
+  return {
+    pubblicato: true,
+    listingId,
+    listingType: tipo,
+    listingTitle: completo.title,
+    guest,
+    token,
+    modello,
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -382,8 +735,10 @@ Chiavi richieste:
   "notes": "eventuali dati mancanti o dubbi, altrimenti stringa vuota"
 }
 Regole:
-- Usa "properties" se si affitta un appartamento, una stanza o una casa.
-- Usa "roommateAds" con roommateType "cerco" se qualcuno cerca un posto letto; usa "offro" se qualcuno offre un posto letto.
+- Se il messaggio è una normale conversazione, una domanda, un saluto, un commento o una comunicazione di servizio senza un annuncio chiaro, restituisci listingType "" e spiega il motivo in notes.
+- Usa "properties" solo se il messaggio OFFRE in affitto un appartamento, una stanza o una casa, con un prezzo chiaro. Se qualcuno cerca casa o un appartamento senza offrire un posto letto, restituisci listingType "".
+- Usa "roommateAds" con roommateType "cerco" se qualcuno cerca un posto letto o una camera in condivisione; usa "offro" se qualcuno offre un posto letto o una camera in condivisione.
+- Per pubblicare un annuncio servono almeno il tipo di alloggio e un prezzo o budget maggiore di zero scritti nel messaggio. Se manca il prezzo, restituisci listingType "".
 - Estrai la via esatta solo se è scritta nel messaggio. Non inventare indirizzi.
 - Converti i prezzi in numeri senza simbolo €. Se c'è "spese escluse" o "bollette escluse", imposta expensesExcluded a true e expensesAmount se indicato.
 - Converti le date in formato AAAA-MM-GG usando come riferimento la "Data di oggi" indicata nel messaggio. Se manca l'anno, usa l'anno prossimo plausibile.
@@ -522,6 +877,179 @@ function normalizzaDraft(dati, opzioni = {}) {
   };
 }
 
+// Conversione di riserva per i messaggi della chat, usata solo quando l'AI
+// non è disponibile. Riconosce annunci espliciti con alloggio e prezzo.
+function estraiAnnuncioChatDeterministico(testoGrezzo) {
+  const testo = testoPulito(testoGrezzo, 3000);
+  if (!testo) return null;
+  const t = normalizzaTesto(testo);
+  const tl = testo.toLowerCase();
+
+  // Domande, commenti o conversazioni generiche non sono annunci.
+  if (testo.includes("?")) return null;
+  if (
+    /\b(qualcuno|sapete|consigli|informazioni|come funziona|dove|quando|perche|pago|spendo|costa|mi costa)\b/.test(
+      t
+    )
+  ) {
+    return null;
+  }
+
+  const haAlloggio =
+    /\b(camera|stanza|posto letto|posto in (?:doppia|tripla|bilocale)|appartamento|bilocale|trilocale|monolocale|intero)\b/.test(
+      t
+    );
+  if (!haAlloggio) return null;
+
+  const cercaPosto =
+    /\b(?:cerco|cerca|ricerco)\s+(?:(?:un|una|uno|il|la)\s+)?(?:posto letto|posto in (?:doppia|tripla|bilocale)|camera|stanza)\b/.test(
+      t
+    );
+  const cercaCasa =
+    /\b(?:cerco|cerca|ricerco)\s+(?:(?:un|una|uno|il|la)\s+)?(?:casa|appartamento|bilocale|trilocale|monolocale|alloggio)\b/.test(
+      t
+    );
+  if (cercaCasa && !cercaPosto) return null;
+
+  const schemiPrezzo = [
+    /(?:€|eur(?:o|i)?)\s*(\d{3,4})(?:[.,](\d{1,2}))?/,
+    /(\d{3,4})(?:[.,](\d{1,2}))?\s*(?:€|eur(?:o|i)?\b)/,
+    /(?:\bbudget|\bprezzo|\bcanone|\baffitto|\bmassimo|\bmax)\b\s*(?:di\s*)?(?:€\s*)?(\d{3,4})(?:[.,](\d{1,2}))?/,
+    /(\d{3,4})\s*(?:al mese|\/mese|mensili|mensile)\b/,
+  ];
+  let prezzo = 0;
+  for (const schema of schemiPrezzo) {
+    const match = tl.match(schema);
+    if (!match) continue;
+    const valore = Number(
+      `${match[1]}${match[2] ? "." + match[2] : ""}`
+    );
+    if (Number.isFinite(valore) && valore >= 100 && valore <= 5000) {
+      prezzo = Math.round(valore);
+      break;
+    }
+  }
+  if (!prezzo) return null;
+
+  const zona = zonaDaTesto(testo);
+  const viaMatch = testo.match(
+    /\b(?:via|viale|piazza|piazzale|vicolo|strada|largo|rotonda|circonvallazione)\s+[A-Za-zÀ-ÿ0-9'’.\-]+(?:\s+[A-Za-zÀ-ÿ0-9'’.\-]+){0,4}/i
+  );
+  const subzone = viaMatch
+    ? viaMatch[0].replace(/[.,;:]+$/, "").trim().slice(0, 120)
+    : "";
+  const offre =
+    /\b(affitto|affittasi|affittare|affittasi|offro|offresi|cedo|cedesi|libero|libera|disponibile|subaffitto)\b/.test(
+      t
+    );
+
+  let tipo = "";
+  let roommateType = "";
+  if (cercaPosto) {
+    tipo = "roommateAds";
+    roommateType = "cerco";
+  } else {
+    // Un annuncio senza verbo esplicito è accettato solo con una zona o via.
+    if (!offre && !zona && !subzone) return null;
+    const soloAppartamento =
+      /\b(appartamento|bilocale|trilocale|monolocale|intero)\b/.test(t) &&
+      !/\b(camera|stanza|posto letto|posto in)\b/.test(t);
+    tipo = soloAppartamento ? "properties" : "roommateAds";
+    roommateType = soloAppartamento ? "" : "offro";
+  }
+
+  let propertyType = "Camera singola";
+  if (tipo === "properties") {
+    propertyType = "Intero appartamento";
+  } else if (/\bbagno privato\b/.test(t)) {
+    propertyType = /\b(doppia|matrimoniale)\b/.test(t)
+      ? "Camera doppia con bagno privato"
+      : "Camera singola con bagno privato";
+  } else if (
+    /\b(doppia|matrimoniale|posto letto|posto in (?:doppia|tripla|bilocale)|bilocale|tripla)\b/.test(
+      t
+    )
+  ) {
+    propertyType = "Camera doppia";
+  }
+
+  let expensesExcluded = null;
+  if (
+    /\b(escluse|esclusi|a parte|non incluse|non inclusi)\b/.test(t) &&
+    /\b(spese|bollette|utenze|riscaldamento|condominio)\b/.test(t)
+  ) {
+    expensesExcluded = true;
+  } else if (
+    /\b(incluse|inclusi|incluso|comprese|compresi|compreso)\b/.test(t) &&
+    /\b(spese|bollette|utenze|riscaldamento|condominio|tutto)\b/.test(t)
+  ) {
+    expensesExcluded = false;
+  }
+
+  const depositoMatch = tl.match(
+    /(?:deposito|caparra|cauzione)\s*(?:di\s*)?(?:€\s*)?(\d{2,4})/
+  );
+  const deposit = depositoMatch ? Number(depositoMatch[1]) : 0;
+
+  let genderPreference = "Indifferente";
+  if (/\b(solo|per)\s+(?:ragazze|donne|femmine)\b|\bsolo studentesse\b/.test(t)) {
+    genderPreference = "Solo ragazze";
+  } else if (/\b(solo|per)\s+(?:ragazzi|uomini|maschi)\b/.test(t)) {
+    genderPreference = "Solo ragazzi";
+  }
+
+  const parlaStudenti = /\b(student[ei]|studentess[ae])\b/.test(t);
+  const parlaLavoratori = /\b(lavorator[ei]|lavoratric[ei])\b/.test(t);
+  let occupationPreference = "Studenti e lavoratori";
+  if (parlaStudenti && !parlaLavoratori) {
+    occupationPreference = "Solo studenti";
+  } else if (parlaLavoratori && !parlaStudenti) {
+    occupationPreference = "Solo lavoratori";
+  }
+
+  const petsAllowed =
+    /\b(animali ammessi|animali ok|animali benvenuti|pet friendly|accetto animali)\b/.test(
+      t
+    );
+  const smokersAllowed =
+    /\b(fumatori ammessi|fumatori ok|fumatrici ammesse)\b/.test(t);
+
+  let titoloBase;
+  if (tipo === "properties") {
+    titoloBase = "Appartamento in affitto";
+  } else if (roommateType === "cerco") {
+    titoloBase = /\bposto letto\b|\bposto in\b/.test(t)
+      ? "Cerco posto letto"
+      : "Cerco camera";
+  } else {
+    titoloBase = /\bposto letto\b|\bposto in\b/.test(t)
+      ? "Posto letto in affitto"
+      : "Camera in affitto";
+  }
+
+  return {
+    listingType: tipo,
+    roommateType,
+    title: `${titoloBase}${zona ? ` a ${zona}` : ""}`.slice(0, 100),
+    description: testo.slice(0, 2000),
+    zone: zona,
+    subzone,
+    monthlyPrice: prezzo,
+    expensesExcluded,
+    expensesAmount: 0,
+    deposit,
+    availableFrom: "",
+    propertyType,
+    genderPreference,
+    occupationPreference,
+    durationPreference: "Indifferente",
+    petsAllowed,
+    smokersAllowed,
+    contactInApp: false,
+    notes: "conversione di riserva senza AI",
+  };
+}
+
 async function estraiConAI(env, testo, opzioni = {}) {
   if (!env.AI) {
     throw new Error("Binding AI non configurato sul Worker.");
@@ -557,6 +1085,8 @@ async function estraiConAI(env, testo, opzioni = {}) {
     } catch (errore) {
       ultimoErrore = errore;
       console.warn(`Modello ${modello} non disponibile:`, errore.message);
+      // Quota giornaliera esaurita: inutile provare altri modelli.
+      if (/free allocation|4006|quota|neurons/i.test(errore.message || "")) break;
     }
   }
 
@@ -566,7 +1096,7 @@ async function estraiConAI(env, testo, opzioni = {}) {
 // ---------------------------------------------------------------------------
 // Import automatico degli annunci dal foglio Google Excel
 // ---------------------------------------------------------------------------
-const SPREADSHEET_ID = "1RxvlPjLFtnRCIkwvVVO8GS68Uxj3sJ6G";
+const SPREADSHEET_ID = "1fNhTLU6x6qS8ts8GwhZZLNxOFusxG0xC";
 const COLLEZIONE_PROPERTIES = "properties";
 const COLLEZIONE_ROOMMATES = "roommateAds";
 const STATO_EXCEL_DOC = "excelImport/stato";
@@ -583,7 +1113,7 @@ Ogni oggetto deve avere le chiavi:
   "title": "solo tipo e zona scritti nella riga, senza aggiungere altro",
   "description": "solo il riassunto e i requisiti scritti nella riga, senza aggiungere informazioni",
   "zone": una tra "Barca", "Bertalia - Noce", "Beverara", "Birra - Bargellino - Lavino", "Bolognina", "Borgo Panigale", "Casteldebole - Pontelungo", "Cirenaica - Massarenti - Scandellara", "Corticella - Dozza", "Croce Del Biacco - Roveri", "Fossolo - Due Madonne", "Galvani", "Irnerio", "Lungo Savena", "Malpighi", "Marconi", "Murri", "Osservanza - Paderno", "Pontevecchio - Mazzini", "Saffi", "San Donato Nuovo", "San Donato Vecchio", "Santa Viola", "Saragozza - San Luca", "Via Toscana - S. Ruffillo - Monte Donato" oppure "",
-  "subzone": "via o zona citata nella riga",
+  "subzone": "la Via scritta nella riga, altrimenti la zona",
   "monthlyPrice": numero intero o decimale in euro SOLO se il prezzo è scritto nella riga; 0 se manca o dice "non indicato",
   "expensesExcluded": true se la riga dice che le spese sono escluse, false se dice che sono incluse, "" se la riga non parla di spese,
   "expensesAmount": numero in euro SOLO se scritto, altrimenti 0,
@@ -601,9 +1131,12 @@ Regole:
 - Non inventare informazioni che non sono scritte nella riga. Se un dato manca, lascialo vuoto ("" oppure 0) senza fare supposizioni.
 - Non aggiungere metri quadri, piano, arredamento, servizi, distanze, numero di stanze o altri dettagli non presenti nella riga. Non scrivere "spese incluse" se non è scritto.
 - title: usa solo il tipo e la zona scritti nella riga. description: usa solo il riassunto e i requisiti scritti nella riga, senza aggiungere nulla.
+- Se la riga riporta le colonne Sezione, Offro/Cerco, Tipologia alloggio, Zona, Via, Genere, Occupazione, Deposito, Animali ammessi, Fumatori ammessi, usa quei valori come fonte principale.
+- listingType: se Sezione contiene "Cerca Coinquilini" usa "roommateAds"; se contiene "Cerca Casa" usa "properties". roommateType: usa "cerco" se Offro/Cerco dice "Cerco", altrimenti "offro" per roommateAds.
 - Usa "roommateAds" con roommateType "offro" per posti letto, posti in doppia, posti in bilocale, posti in tripla.
 - Usa "properties" per camere singole, matrimoniali uso singolo, singole in subentro, camere uso singola, appartamenti interi.
-- propertyType: "Camera doppia" per posti letto o posti in doppia; "Camera singola" per singole, matrimoniali uso singolo e singole in subentro; "Intero appartamento" per appartamenti interi.
+- propertyType: usa la colonna Tipologia alloggio se è una di "Camera singola", "Camera singola con bagno privato", "Camera doppia", "Camera doppia con bagno privato", "Intero appartamento"; altrimenti "Camera doppia" per posti letto o posti in doppia, "Camera singola" per singole, matrimoniali uso singolo e singole in subentro, "Intero appartamento" per appartamenti interi.
+- Genere: usa la colonna Genere ("Solo ragazze", "Solo ragazzi"; "tutti" o "non indicato" significano ""). Occupazione: usa la colonna Occupazione se compilata. Deposito: usa il numero della colonna Deposito, 0 se "non indicato". Animali/Fumatori: usa Sì/No nelle colonne Animali ammessi e Fumatori ammessi.
 - Prezzo: converti in numero senza simbolo € solo il prezzo scritto; se manca o dice "non indicato" scrivi 0. Non stimare né inventare prezzi. "a testa" o "a posto" è il prezzo per persona. "spese escluse", "bollette escluse", "utenze escluse" significano expensesExcluded true con expensesAmount 0 se non indicato; "condominio incluso", "tutto incluso", "spese incluse" significano expensesExcluded false; se la riga non parla di spese, condominio, bollette o utenze lascia expensesExcluded "" e expensesAmount 0. Se c'è un importo separato per spese o condominio, mettilo in expensesAmount e imposta expensesExcluded true.
 - Disponibilità: converti in AAAA-MM-GG se la riga indica una data di disponibilità, usando la data di oggi indicata nel messaggio ("subito" = data di oggi; "gennaio" = 1 gennaio; "metà gennaio" = 15 gennaio; "1 febbraio" = 1 febbraio dell'anno prossimo se la data è già passata). Se manca o dice "non indicato" lascia availableFrom vuoto (""): non usare la data di oggi. Se la riga indica solo una scadenza o un periodo senza una data di inizio chiara (es. "fino a marzo"), lascia availableFrom vuoto.
 - Requisiti: "solo donne", "studentesse", "ragazza" significano genderPreference "Solo ragazze"; "solo maschi", "ragazzi" significano "Solo ragazzi"; se non è scritto lascia genderPreference "". "studenti" o "studentesse" significano occupationPreference "Solo studenti"; "lavoratori" o "lavoratrici" "Solo lavoratori"; entrambi "Studenti e lavoratori"; se non è scritto lascia occupationPreference "". "no fumatori" significa smokersAllowed false, fumatori ammessi solo se scritto esplicitamente, altrimenti ""; animali ammessi solo se scritto esplicitamente, "no animali" significa false, altrimenti "". durationPreference solo se la riga indica una durata, altrimenti "".
@@ -887,10 +1420,18 @@ async function scaricaRigheExcel(env) {
     intestazioni.findIndex((h) => nomi.some((nome) => h.includes(nome)));
 
   const colonne = {
-    tipo: indice("tipo"),
+    tipo: indice("tipologia", "tipo"),
     zona: indice("zona"),
+    via: indice("via"),
+    sezione: indice("sezione"),
+    offroCerco: indice("offro", "cerco"),
+    genere: indice("genere"),
+    occupazione: indice("occupazione"),
     prezzo: indice("prezzo"),
     disponibilita: indice("disponibil"),
+    deposito: indice("deposito"),
+    animali: indice("animali"),
+    fumatori: indice("fumatori"),
     requisiti: indice("requisit"),
     riassunto: indice("riassunto"),
     link: indice("link"),
@@ -907,22 +1448,38 @@ async function scaricaRigheExcel(env) {
     .map((riga) => ({
       tipo: leggi(riga, "tipo", 1),
       zona: leggi(riga, "zona", 2),
+      via: leggi(riga, "via", -1),
+      sezione: leggi(riga, "sezione", -1),
+      offroCerco: leggi(riga, "offroCerco", -1),
+      genere: leggi(riga, "genere", -1),
+      occupazione: leggi(riga, "occupazione", -1),
       prezzo: leggi(riga, "prezzo", 3),
       disponibilita: leggi(riga, "disponibilita", 4),
+      deposito: leggi(riga, "deposito", -1),
+      animali: leggi(riga, "animali", -1),
+      fumatori: leggi(riga, "fumatori", -1),
       requisiti: leggi(riga, "requisiti", 5),
       riassunto: leggi(riga, "riassunto", 6),
       link: leggi(riga, "link", 7),
       fonte: leggi(riga, "fonte", 8),
     }))
-    .filter((r) => r.tipo || r.link || r.riassunto || r.zona);
+    .filter((r) => r.tipo || r.link || r.riassunto || r.zona || r.via);
 }
 
 function testoRigaExcel(riga) {
   return [
+    riga.sezione && `Sezione: ${riga.sezione}`,
+    riga.offroCerco && `Offro/Cerco: ${riga.offroCerco}`,
     riga.tipo && `Tipo: ${riga.tipo}`,
     riga.zona && `Zona: ${riga.zona}`,
+    riga.via && `Via: ${riga.via}`,
+    riga.genere && `Genere: ${riga.genere}`,
+    riga.occupazione && `Occupazione: ${riga.occupazione}`,
     riga.prezzo && `Prezzo: ${riga.prezzo}`,
     riga.disponibilita && `Disponibilità: ${riga.disponibilita}`,
+    riga.deposito && `Deposito: ${riga.deposito}`,
+    riga.animali && `Animali ammessi: ${riga.animali}`,
+    riga.fumatori && `Fumatori ammessi: ${riga.fumatori}`,
     riga.requisiti && `Requisiti: ${riga.requisiti}`,
     riga.riassunto && `Riassunto: ${riga.riassunto}`,
   ]
@@ -994,10 +1551,58 @@ function dataDaTesto(testo) {
   return "";
 }
 
+const OCCUPAZIONI_RIGA = [
+  "Solo studenti",
+  "Solo lavoratori",
+  "Studenti e lavoratori",
+];
+
+function valoreValido(valore) {
+  const testo = String(valore ?? "").trim();
+  return /^(?:non indicato|non specificato|-)?$/i.test(testo) ? "" : testo;
+}
+
+function booleanoDaColonna(valore) {
+  const testo = normalizzaTesto(valore);
+  if (!testo || /non indicato|non specificato/.test(testo)) return null;
+  if (/^(si|yes|vero|true|ok|ammessi|ammesso|ammesse|ammessa)$/.test(testo)) {
+    return true;
+  }
+  if (/^(no|non ammessi|non ammesso|non ammesse|non ammessa|falso|false|vietati|vietato)$/.test(testo)) {
+    return false;
+  }
+  return null;
+}
+
+function genereDaColonna(valore) {
+  const testo = normalizzaTesto(valore);
+  if (!testo || /non indicato|non specificato/.test(testo)) return "";
+  if (/tutti|tutte|indifferent|entrambi|nessuna preferenza/.test(testo)) {
+    return "Indifferente";
+  }
+  if (/solo ragazze|solo donne|ragazze|donne|femmin/.test(testo)) {
+    return "Solo ragazze";
+  }
+  if (/solo ragazzi|solo uomini|ragazzi|uomini|maschi/.test(testo)) {
+    return "Solo ragazzi";
+  }
+  return "";
+}
+
 function tipoDaRiga(riga) {
+  const sezione = normalizzaTesto(riga.sezione);
+  if (sezione.includes("coinquilin")) return COLLEZIONE_ROOMMATES;
+  if (sezione.includes("cerca casa")) return COLLEZIONE_PROPERTIES;
   return /posto|posti/.test(normalizzaTesto(riga.tipo))
     ? COLLEZIONE_ROOMMATES
     : COLLEZIONE_PROPERTIES;
+}
+
+function richiestaCercaCasa(riga) {
+  return (
+    tipoDaRiga(riga) === COLLEZIONE_PROPERTIES &&
+    normalizzaTesto(riga.offroCerco) === "cerco"
+  );
 }
 
 const ZONE_RIGA = [
@@ -1042,7 +1647,15 @@ function zonaDaTesto(testo) {
 // giornaliera esaurita) o non restituisce la riga. I campi seguono lo
 // stesso schema dell'estrazione AI.
 function draftDaRigaExcel(riga) {
-  const tipoTesto = normalizzaTesto(riga.tipo);
+  const tipoRiga = valoreValido(riga.tipo);
+  const tipoTesto = normalizzaTesto(tipoRiga);
+  const zonaRiga = valoreValido(riga.zona);
+  const viaRiga = valoreValido(riga.via);
+  const genereColonna = normalizzaTesto(riga.genere);
+  const occupazioneColonna = normalizzaTesto(riga.occupazione);
+  const animaliColonna = normalizzaTesto(riga.animali);
+  const fumatoriColonna = normalizzaTesto(riga.fumatori);
+  const depositoTesto = valoreValido(riga.deposito);
   const prezzoTesto = String(riga.prezzo || "");
   const prezzo = /non indicato/i.test(prezzoTesto) ? 0 : numeroIt(prezzoTesto);
   const speseMatch = prezzoTesto.match(/\+\s*(?:circa\s*)?(\d+(?:[.,]\d+)?)\s*€/);
@@ -1063,31 +1676,43 @@ function draftDaRigaExcel(riga) {
   const riassunto = normalizzaTesto(riga.riassunto);
   const testoRequisiti = `${requisiti} ${riassunto}`;
 
-  let propertyType = "Camera singola";
-  if (/doppia|posto letto|bilocale|tripla|posto in/.test(tipoTesto)) {
-    propertyType = "Camera doppia";
-  } else if (/matrimoniale|singola|singole/.test(tipoTesto)) {
-    propertyType = "Camera singola";
-  } else if (/appartamento|intero|monolocale|bilocale|trilocale|quadrilocale/.test(tipoTesto)) {
-    propertyType = "Intero appartamento";
+  let propertyType = TIPOLOGIE.includes(tipoRiga) ? tipoRiga : "Camera singola";
+  if (!TIPOLOGIE.includes(tipoRiga)) {
+    if (/doppia|posto letto|bilocale|tripla|posto in/.test(tipoTesto)) {
+      propertyType = "Camera doppia";
+    } else if (/matrimoniale|singola|singole/.test(tipoTesto)) {
+      propertyType = "Camera singola";
+    } else if (/appartamento|intero|monolocale|bilocale|trilocale|quadrilocale/.test(tipoTesto)) {
+      propertyType = "Intero appartamento";
+    }
   }
 
   let genderPreference = "";
-  if (/solo donne|studentess|ragazza|solo ragazze/.test(requisiti)) {
+  if (genereColonna) {
+    genderPreference = genereDaColonna(riga.genere);
+  } else if (/solo donne|studentess|ragazza|solo ragazze/.test(requisiti)) {
     genderPreference = "Solo ragazze";
   } else if (/solo maschi|solo ragazzi|ragazzi|\buomo\b|\buomini\b/.test(requisiti)) {
     genderPreference = "Solo ragazzi";
   }
 
   let occupationPreference = "";
-  const studenti = /student/.test(requisiti);
-  const lavoratori = /lavorator|lavoratric/.test(requisiti);
-  if (studenti && lavoratori) occupationPreference = "Studenti e lavoratori";
-  else if (studenti) occupationPreference = "Solo studenti";
-  else if (lavoratori) occupationPreference = "Solo lavoratori";
+  if (occupazioneColonna) {
+    occupationPreference =
+      OCCUPAZIONI_RIGA.find((o) => normalizzaTesto(o) === occupazioneColonna) ||
+      "";
+  } else {
+    const studenti = /student/.test(requisiti);
+    const lavoratori = /lavorator|lavoratric/.test(requisiti);
+    if (studenti && lavoratori) occupationPreference = "Studenti e lavoratori";
+    else if (studenti) occupationPreference = "Solo studenti";
+    else if (lavoratori) occupationPreference = "Solo lavoratori";
+  }
 
   let petsAllowed = null;
-  if (/animal/.test(testoRequisiti)) {
+  if (animaliColonna) {
+    petsAllowed = booleanoDaColonna(riga.animali);
+  } else if (/animal/.test(testoRequisiti)) {
     petsAllowed = /no\s+(?:fumator\w*\s*\/?\s*)?animal|senza animal|non ammett.*animal|animali non/.test(
       testoRequisiti
     )
@@ -1097,7 +1722,9 @@ function draftDaRigaExcel(riga) {
         : null;
   }
   let smokersAllowed = null;
-  if (/no fumator|non fumator/.test(testoRequisiti)) smokersAllowed = false;
+  if (fumatoriColonna) {
+    smokersAllowed = booleanoDaColonna(riga.fumatori);
+  } else if (/no fumator|non fumator/.test(testoRequisiti)) smokersAllowed = false;
   else if (/fumator.*ammess|fumatori ok|fumatori ammessi/.test(testoRequisiti)) {
     smokersAllowed = true;
   }
@@ -1108,10 +1735,13 @@ function draftDaRigaExcel(riga) {
     durationPreference = "Preferenza lungo termine";
   }
 
-  const zone = zonaDaTesto(`${riga.zona || ""} ${riga.riassunto || ""}`);
-  const titleBase = String(riga.tipo || "Annuncio").trim();
+  const zone = ZONE.includes(zonaRiga)
+    ? zonaRiga
+    : zonaDaTesto(`${zonaRiga} ${viaRiga} ${riga.riassunto || ""}`);
+  const luogoTitolo = zone || viaRiga;
+  const titleBase = tipoRiga || propertyType;
   const title = `${titleBase.charAt(0).toUpperCase()}${titleBase.slice(1)}${
-    riga.zona ? ` – ${riga.zona}` : ""
+    luogoTitolo ? ` – ${luogoTitolo}` : ""
   }`.slice(0, 100);
   const descrizione = [
     riga.riassunto,
@@ -1123,18 +1753,22 @@ function draftDaRigaExcel(riga) {
     .join(" ")
     .slice(0, 2000);
   const tipo = tipoDaRiga(riga);
+  const cerco =
+    tipo === COLLEZIONE_ROOMMATES &&
+    normalizzaTesto(riga.offroCerco) === "cerco";
 
   return {
     listingType: tipo,
-    roommateType: tipo === COLLEZIONE_ROOMMATES ? "offro" : "",
+    roommateType:
+      tipo === COLLEZIONE_ROOMMATES ? (cerco ? "cerco" : "offro") : "",
     title,
     description: descrizione || riga.riassunto || title,
     zone,
-    subzone: (riga.zona || "").slice(0, 120),
+    subzone: (viaRiga || zonaRiga).slice(0, 120),
     monthlyPrice: prezzo,
     expensesExcluded,
     expensesAmount: speseMatch ? numeroIt(speseMatch[1]) : 0,
-    deposit: 0,
+    deposit: depositoTesto ? numeroIt(depositoTesto) : 0,
     availableFrom: dataDaTesto(riga.disponibilita),
     propertyType,
     genderPreference,
@@ -1148,11 +1782,19 @@ function draftDaRigaExcel(riga) {
 
 async function hashRigaExcel(riga) {
   const base = [
-    "v3",
+    "v4",
     riga.tipo,
     riga.zona,
+    riga.via,
+    riga.sezione,
+    riga.offroCerco,
+    riga.genere,
+    riga.occupazione,
     riga.prezzo,
     riga.disponibilita,
+    riga.deposito,
+    riga.animali,
+    riga.fumatori,
     riga.requisiti,
     riga.riassunto,
     riga.link,
@@ -1332,11 +1974,36 @@ function linkNormalizzato(link) {
   }
 }
 
+// I link generici di un gruppo Facebook non identificano un singolo annuncio.
+function linkPerChiave(link) {
+  const completo = linkCompleto(link);
+  if (!completo) return "";
+  try {
+    const url = new URL(completo);
+    const host = url.hostname.toLowerCase();
+    const path = url.pathname.replace(/\/+$/, "");
+    if (!path) return "";
+    if (/(^|\.)facebook\.com$/.test(host) && /^\/groups\/[^/]+$/i.test(path)) {
+      return "";
+    }
+    return linkNormalizzato(link);
+  } catch {
+    return linkNormalizzato(link);
+  }
+}
+
 async function chiaveExcel(riga) {
-  const link = linkNormalizzato(riga.link);
+  const link = linkPerChiave(riga.link);
   const base =
     link ||
-    [riga.tipo, riga.zona, riga.prezzo, riga.disponibilita, riga.riassunto]
+    [
+      riga.tipo,
+      riga.zona,
+      riga.via,
+      riga.prezzo,
+      riga.disponibilita,
+      riga.riassunto,
+    ]
       .join("|")
       .toLowerCase();
 
@@ -1355,6 +2022,7 @@ function contenutoExcel(riga) {
     tipoDaRiga(riga),
     normalizzaTesto(riga.tipo),
     normalizzaTesto(riga.zona),
+    normalizzaTesto(riga.via),
     normalizzaTesto(riga.prezzo),
     normalizzaTesto(riga.disponibilita),
     normalizzaTesto(riga.riassunto),
@@ -1371,6 +2039,11 @@ const generaPublicId = () => Math.floor(1000 + Math.random() * 9000);
 
 function datiAnnuncioExcel(riga, draft, chiave, hash) {
   const tipo = tipoDaRiga(riga);
+  const tipoRiga = valoreValido(riga.tipo);
+  const zonaRiga = valoreValido(riga.zona);
+  const viaRiga = valoreValido(riga.via);
+  const offroCerco = normalizzaTesto(riga.offroCerco);
+  const depositoTesto = valoreValido(riga.deposito);
   // Prezzo, titolo e descrizione vengono presi solo dal testo della riga:
   // l'AI non può inventare cifre, aggettivi o dettagli non scritti.
   const prezzo = /non indicato/i.test(riga.prezzo || "")
@@ -1380,11 +2053,21 @@ function datiAnnuncioExcel(riga, draft, chiave, hash) {
     return { errore: "Prezzo non indicato" };
   }
 
-  const cerco = tipo === COLLEZIONE_ROOMMATES && draft.roommateType === "cerco";
-  const propertyType = draft.propertyType || "Camera singola";
-  const titleBase = String(riga.tipo || "Annuncio").trim();
+  const cerco =
+    tipo === COLLEZIONE_ROOMMATES &&
+    (offroCerco === "cerco" || (!offroCerco && draft.roommateType === "cerco"));
+  const propertyType =
+    TIPOLOGIE.find((t) => t === tipoRiga) ||
+    (TIPOLOGIE.includes(draft.propertyType) ? draft.propertyType : "Camera singola");
+  const titleBase = tipoRiga || propertyType;
+  const zone = ZONE.includes(zonaRiga)
+    ? zonaRiga
+    : ZONE.includes(draft.zone)
+      ? draft.zone
+      : zonaDaTesto(`${zonaRiga} ${viaRiga} ${riga.riassunto || ""}`);
+  const luogoTitolo = zone || viaRiga;
   const title = `${titleBase.charAt(0).toUpperCase()}${titleBase.slice(1)}${
-    riga.zona ? ` – ${String(riga.zona).trim()}` : ""
+    luogoTitolo ? ` – ${luogoTitolo}` : ""
   }`.slice(0, 100);
   const descrizioneRiga = [
     String(riga.riassunto || "").trim(),
@@ -1396,10 +2079,7 @@ function datiAnnuncioExcel(riga, draft, chiave, hash) {
     .join(" ")
     .slice(0, 2000);
   const description = (descrizioneRiga || title).slice(0, 2000);
-  const zone = ZONE.includes(draft.zone)
-    ? draft.zone
-    : zonaDaTesto(`${riga.zona || ""} ${riga.riassunto || ""}`);
-  const subzone = (draft.subzone || (zone ? "" : riga.zona) || "").slice(0, 120);
+  const subzone = (viaRiga || draft.subzone || (zone ? "" : zonaRiga) || "").slice(0, 120);
 
   // Anche i campi ricavati dall'AI vengono accettati solo se la riga contiene
   // un appiglio testuale: altrimenti restano vuoti (nessuna supposizione).
@@ -1438,40 +2118,57 @@ function datiAnnuncioExcel(riga, draft, chiave, hash) {
     availableFrom = "";
   }
 
-  let genderPreference =
-    draft.genderPreference === "Solo ragazze" ||
-    draft.genderPreference === "Solo ragazzi"
-      ? draft.genderPreference
+  const genereColonna = normalizzaTesto(riga.genere);
+  let genderPreference = "";
+  if (genereColonna) {
+    genderPreference = genereDaColonna(riga.genere);
+  } else {
+    genderPreference =
+      draft.genderPreference === "Solo ragazze" ||
+      draft.genderPreference === "Solo ragazzi"
+        ? draft.genderPreference
+        : "";
+    if (
+      (genderPreference === "Solo ragazze" &&
+        !/donn|ragazz|studentess|femmin/.test(testoRequisiti)) ||
+      (genderPreference === "Solo ragazzi" &&
+        !/maschi|ragazz|uomin/.test(testoRequisiti))
+    ) {
+      genderPreference = "";
+    }
+  }
+
+  const occupazioneColonna = normalizzaTesto(riga.occupazione);
+  let occupationPreference = "";
+  if (occupazioneColonna) {
+    occupationPreference =
+      OCCUPAZIONI_RIGA.find((o) => normalizzaTesto(o) === occupazioneColonna) ||
+      "";
+  } else {
+    occupationPreference = [
+      "Solo studenti",
+      "Solo lavoratori",
+      "Studenti e lavoratori",
+    ].includes(draft.occupationPreference)
+      ? draft.occupationPreference
       : "";
-  if (
-    (genderPreference === "Solo ragazze" &&
-      !/donn|ragazz|studentess|femmin/.test(testoRequisiti)) ||
-    (genderPreference === "Solo ragazzi" &&
-      !/maschi|ragazz|uomin/.test(testoRequisiti))
-  ) {
-    genderPreference = "";
+    const haStudenti = /student/.test(testoRequisiti);
+    const haLavoratori = /lavorator|lavoratric/.test(testoRequisiti);
+    if (
+      (occupationPreference === "Solo studenti" && !haStudenti) ||
+      (occupationPreference === "Solo lavoratori" && !haLavoratori) ||
+      (occupationPreference === "Studenti e lavoratori" &&
+        !(haStudenti && haLavoratori))
+    ) {
+      occupationPreference = "";
+    }
   }
 
-  let occupationPreference = [
-    "Solo studenti",
-    "Solo lavoratori",
-    "Studenti e lavoratori",
-  ].includes(draft.occupationPreference)
-    ? draft.occupationPreference
-    : "";
-  const haStudenti = /student/.test(testoRequisiti);
-  const haLavoratori = /lavorator|lavoratric/.test(testoRequisiti);
-  if (
-    (occupationPreference === "Solo studenti" && !haStudenti) ||
-    (occupationPreference === "Solo lavoratori" && !haLavoratori) ||
-    (occupationPreference === "Studenti e lavoratori" &&
-      !(haStudenti && haLavoratori))
-  ) {
-    occupationPreference = "";
-  }
-
+  const animaliColonna = normalizzaTesto(riga.animali);
   let petsAllowed = null;
-  if (/animal/.test(testoRequisiti)) {
+  if (animaliColonna) {
+    petsAllowed = booleanoDaColonna(riga.animali);
+  } else if (/animal/.test(testoRequisiti)) {
     if (/no\s+(?:fumator\w*\s*\/?\s*)?animal|senza animal|animali non ammett|non ammett.*animal/.test(testoRequisiti)) {
       petsAllowed = false;
     } else if (/animali ammessi|animali ok|animali accett/.test(testoRequisiti)) {
@@ -1479,8 +2176,11 @@ function datiAnnuncioExcel(riga, draft, chiave, hash) {
     }
   }
 
+  const fumatoriColonna = normalizzaTesto(riga.fumatori);
   let smokersAllowed = null;
-  if (/fumator|fumo/.test(testoRequisiti)) {
+  if (fumatoriColonna) {
+    smokersAllowed = booleanoDaColonna(riga.fumatori);
+  } else if (/fumator|fumo/.test(testoRequisiti)) {
     if (/no fumator|non fumator|fumatori non ammess|vietato fumare/.test(testoRequisiti)) {
       smokersAllowed = false;
     } else if (/fumatori ammessi|fumatori ok|fumatori ammess/.test(testoRequisiti)) {
@@ -1503,7 +2203,7 @@ function datiAnnuncioExcel(riga, draft, chiave, hash) {
     monthlyPrice: prezzo,
     expensesExcluded,
     expensesAmount,
-    deposit: 0,
+    deposit: depositoTesto ? numeroIt(depositoTesto) : 0,
     availableFrom,
     zone,
     subzone,
@@ -1551,6 +2251,7 @@ const CAMPI_CONFRONTO = [
   "zone",
   "subzone",
   "propertyType",
+  "roommateType",
   "genderPreference",
   "occupationPreference",
   "durationPreference",
@@ -1602,7 +2303,7 @@ async function eseguiImportExcel(env, trigger) {
         if (doc.source === "excel" && doc.excelKey) {
           esistenti.set(doc.excelKey, voce);
         }
-        const linkEsistente = linkNormalizzato(doc.sourceUrl || "");
+        const linkEsistente = linkPerChiave(doc.sourceUrl || "");
         if (linkEsistente) linkEsistenti.set(linkEsistente, voce);
       });
     }
@@ -1619,11 +2320,26 @@ async function eseguiImportExcel(env, trigger) {
       const hash = await hashRigaExcel(riga);
       const tipoAtteso = tipoDaRiga(riga);
       const esistente = esistenti.get(chiave) || null;
+      const richiesta = richiestaCercaCasa(riga);
+      if (richiesta) {
+        lavori.push({
+          riga,
+          chiave,
+          hash,
+          esistente,
+          daElaborare: false,
+          prezzoMancante: false,
+          duplicato: false,
+          motivoDuplicato: "",
+          richiesta: true,
+        });
+        continue;
+      }
       const prezzoMancante =
         !esistente &&
         (/non indicato/i.test(riga.prezzo || "") || !(numeroIt(riga.prezzo) > 0));
 
-      const linkKey = linkNormalizzato(riga.link);
+      const linkKey = linkPerChiave(riga.link);
       const contenutoKey = contenutoExcel(riga);
       let motivoDuplicato = "";
       if (!prezzoMancante) {
@@ -1723,6 +2439,16 @@ async function eseguiImportExcel(env, trigger) {
 
     for (const lavoro of lavori) {
       const { riga, chiave, hash, esistente, daElaborare, prezzoMancante } = lavoro;
+
+      if (lavoro.richiesta) {
+        saltati += 1;
+        stato.problemi.push({
+          n: riga.n,
+          titolo: riga.tipo || "Riga",
+          motivo: "Richiesta Cerca Casa / Cerco: non pubblicabile",
+        });
+        continue;
+      }
 
       if (prezzoMancante) {
         saltati += 1;
@@ -1902,6 +2628,11 @@ export default {
     if (!prova && oraRoma !== 7) return;
 
     await eseguiImportExcel(env, prova ? "prova" : "cron");
+    try {
+      await sincronizzaChatOrfani(env);
+    } catch (errore) {
+      console.error("Sincronizzazione chat non riuscita:", errore.message);
+    }
   },
 
   async fetch(request, env) {
@@ -1929,6 +2660,9 @@ export default {
           "/api/posizione-civico",
           "/api/estrai",
           "/api/estrai-ospite",
+          "/api/chat/pubblica",
+          "/api/annunci/elimina",
+          "/api/chat/sincronizza-eliminato",
           "/api/excel/importa",
         ],
       });
@@ -2046,6 +2780,198 @@ export default {
       } catch (errore) {
         return rispostaJson(
           { ok: false, error: `Estrazione AI non riuscita: ${errore.message}` },
+          502
+        );
+      }
+    }
+
+    // Pubblica in chat -> sistema: l'AI riconosce un annuncio e lo crea.
+    if (url.pathname === "/api/chat/pubblica" && request.method === "POST") {
+      let body;
+      try {
+        body = await request.json();
+      } catch {
+        return rispostaJson({ ok: false, error: "Richiesta non valida." }, 400);
+      }
+
+      const messageId = String(body?.messageId || "").trim();
+      if (!/^[A-Za-z0-9_-]{1,64}$/.test(messageId)) {
+        return rispostaJson({ ok: false, error: "Messaggio non valido." }, 400);
+      }
+
+      try {
+        const messaggio = await fsLeggiDocumento(
+          env,
+          `chatMessages/${messageId}`
+        );
+        if (!messaggio) {
+          return rispostaJson(
+            { ok: false, error: "Messaggio non trovato." },
+            404
+          );
+        }
+        if (
+          messaggio.type !== "user" ||
+          messaggio.deleted === true ||
+          !String(messaggio.text || "").trim()
+        ) {
+          return rispostaJson({
+            ok: true,
+            pubblicato: false,
+            motivo: "Messaggio non pubblicabile.",
+          });
+        }
+
+        const senderId = String(messaggio.senderId || "");
+        const guest = messaggio.guest === true || !senderId;
+
+        if (!guest) {
+          const utente = await verificaUtente(request, env);
+          if (utente.errore) return utente.errore;
+          if (utente.uid !== senderId && utente.profilo?.role !== "admin") {
+            return rispostaJson(
+              { ok: false, error: "Non puoi pubblicare questo messaggio." },
+              403
+            );
+          }
+        } else if (messaggio.guest !== true) {
+          return rispostaJson(
+            { ok: false, error: "Autore del messaggio non valido." },
+            403
+          );
+        }
+
+        const risultato = await pubblicaAnnuncioDaChat(
+          env,
+          messageId,
+          senderId,
+          guest
+        );
+        if (risultato.errore) {
+          return rispostaJson(
+            { ok: false, error: risultato.errore },
+            risultato.stato || 400
+          );
+        }
+        return rispostaJson({ ok: true, ...risultato });
+      } catch (errore) {
+        return rispostaJson(
+          {
+            ok: false,
+            error: `Pubblicazione annuncio non riuscita: ${errore.message}`,
+          },
+          502
+        );
+      }
+    }
+
+    // Elimina un annuncio (admin o proprietario) e svuota i messaggi collegati.
+    if (url.pathname === "/api/annunci/elimina" && request.method === "POST") {
+      const utente = await verificaUtente(request, env);
+      if (utente.errore) return utente.errore;
+
+      let body;
+      try {
+        body = await request.json();
+      } catch {
+        return rispostaJson({ ok: false, error: "Richiesta non valida." }, 400);
+      }
+
+      const listingId = String(body?.listingId || "").trim();
+      const listingType = String(body?.listingType || "").trim();
+      if (
+        !/^[A-Za-z0-9_-]{1,128}$/.test(listingId) ||
+        ![COLLEZIONE_PROPERTIES, COLLEZIONE_ROOMMATES].includes(listingType)
+      ) {
+        return rispostaJson({ ok: false, error: "Annuncio non valido." }, 400);
+      }
+
+      try {
+        const annuncio = await fsLeggiDocumento(
+          env,
+          `${listingType}/${listingId}`
+        );
+        const admin = utente.profilo?.role === "admin";
+        if (annuncio && !admin && annuncio.ownerId !== utente.uid) {
+          return rispostaJson(
+            { ok: false, error: "Non puoi eliminare questo annuncio." },
+            403
+          );
+        }
+
+        if (annuncio) {
+          const writes = [
+            { delete: nomeDocumento(env, `${listingType}/${listingId}`) },
+          ];
+          if (annuncio.guest === true) {
+            writes.push({
+              delete: nomeDocumento(env, `guestListingSecrets/${listingId}`),
+            });
+          }
+          await fsCommit(env, writes);
+        }
+
+        const messaggiAggiornati = await sincronizzaEliminazioneAnnuncio(
+          env,
+          listingId,
+          listingType,
+          utente.uid
+        );
+        return rispostaJson({
+          ok: true,
+          eliminato: Boolean(annuncio),
+          messaggiAggiornati,
+        });
+      } catch (errore) {
+        return rispostaJson(
+          { ok: false, error: `Eliminazione non riuscita: ${errore.message}` },
+          502
+        );
+      }
+    }
+
+    // Sincronizza i messaggi collegati dopo un'eliminazione fatta dal client.
+    if (
+      url.pathname === "/api/chat/sincronizza-eliminato" &&
+      request.method === "POST"
+    ) {
+      let body;
+      try {
+        body = await request.json();
+      } catch {
+        return rispostaJson({ ok: false, error: "Richiesta non valida." }, 400);
+      }
+
+      const listingId = String(body?.listingId || "").trim();
+      const listingType = String(body?.listingType || "").trim();
+      if (
+        !/^[A-Za-z0-9_-]{1,128}$/.test(listingId) ||
+        ![COLLEZIONE_PROPERTIES, COLLEZIONE_ROOMMATES].includes(listingType)
+      ) {
+        return rispostaJson({ ok: false, error: "Annuncio non valido." }, 400);
+      }
+
+      try {
+        const esistente = await fsLeggiDocumento(
+          env,
+          `${listingType}/${listingId}`
+        );
+        if (esistente) {
+          return rispostaJson(
+            { ok: false, error: "L'annuncio esiste ancora." },
+            409
+          );
+        }
+        const messaggiAggiornati = await sincronizzaEliminazioneAnnuncio(
+          env,
+          listingId,
+          listingType,
+          "sistema"
+        );
+        return rispostaJson({ ok: true, messaggiAggiornati });
+      } catch (errore) {
+        return rispostaJson(
+          { ok: false, error: `Sincronizzazione non riuscita: ${errore.message}` },
           502
         );
       }

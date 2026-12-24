@@ -23,6 +23,7 @@ import PageContainer from "../components/PageContainer";
 import MappaAdmin from "./MappaAdmin";
 import useUtente from "../hooks/useUtente";
 import { archiviaEdEliminaMessaggio } from "../services/chat";
+import { eliminaAnnuncioConChat } from "../services/sincronia";
 import { importaAnnunciExcel } from "../services/mappa";
 import { dataOggi } from "../services/statistiche";
 import {
@@ -427,7 +428,7 @@ function AnnunciAdmin({ utenti }) {
   const elimina = async (a) => {
     if (!window.confirm(`Eliminare definitivamente "${a.title}"?`)) return;
     try {
-      await deleteDoc(doc(db, a._tipo, a.id));
+      await eliminaAnnuncioConChat(a.id, a._tipo);
       const setter = a._tipo === PROPERTIES ? case_.setDati : coinq.setDati;
       setter((l) => l.filter((x) => x.id !== a.id));
     } catch (error) {
@@ -505,7 +506,7 @@ function AnnunciAdmin({ utenti }) {
 
 /* ---------- Import Excel ---------- */
 const FOGLIO_EXCEL_URL =
-  "https://docs.google.com/spreadsheets/d/1RxvlPjLFtnRCIkwvVVO8GS68Uxj3sJ6G/edit";
+  "https://docs.google.com/spreadsheets/d/1fNhTLU6x6qS8ts8GwhZZLNxOFusxG0xC/edit";
 
 const dataOra = (valore) => {
   if (!valore) return "";
@@ -734,7 +735,7 @@ function Segnalazioni({ utenti }) {
   const eliminaAnnuncio = async (r) => {
     if (!window.confirm("Eliminare definitivamente l'annuncio segnalato?")) return;
     try {
-      await deleteDoc(doc(db, r.listingType, r.listingId));
+      await eliminaAnnuncioConChat(r.listingId, r.listingType);
       await segna(r, "resolved");
       alert("Annuncio eliminato e segnalazione chiusa.");
     } catch (error) {
@@ -820,9 +821,27 @@ function ChatAdmin({ utenti }) {
       return;
     }
 
+    const collegato = Boolean(m.listingId) && (m.listingType === PROPERTIES || m.listingType === ROOMMATES);
+
     try {
       await archiviaEdEliminaMessaggio(m);
-      setDati((l) => l.filter((x) => x.id !== m.id));
+      if (collegato) {
+        setDati((l) =>
+          l.map((x) =>
+            x.id === m.id
+              ? {
+                  ...x,
+                  deleted: true,
+                  text: "questo messaggio è stato eliminato",
+                  hasContact: false,
+                  hasLink: false,
+                }
+              : x
+          )
+        );
+      } else {
+        setDati((l) => l.filter((x) => x.id !== m.id));
+      }
     } catch (error) {
       console.error(error);
       alert("Eliminazione non riuscita.");
@@ -847,9 +866,11 @@ function ChatAdmin({ utenti }) {
             <br />
             {m.text}
           </div>
-          <button type="button" className="btn btn--pericolo btn--piccolo" onClick={() => elimina(m)}>
-            🗑 Elimina
-          </button>
+          {m.deleted !== true && (
+            <button type="button" className="btn btn--pericolo btn--piccolo" onClick={() => elimina(m)}>
+              🗑 Elimina
+            </button>
+          )}
         </div>
       ))}
     </Stato>
@@ -904,7 +925,9 @@ function Eliminati({ utenti }) {
               🗑 Eliminato da{" "}
               {m.deletedBy === auth.currentUser.uid
                 ? "te"
-                : nomeUtente(utenti[m.deletedBy])}
+                : m.deletedBy === "sistema"
+                  ? "Sistema"
+                  : nomeUtente(utenti[m.deletedBy])}
               {m.deletedAt?.toDate
                 ? ` · ${m.deletedAt.toDate().toLocaleString("it-IT")}`
                 : ""}

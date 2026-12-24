@@ -82,6 +82,7 @@ function leggiMessaggio(documento) {
     senderRole: x.senderRole || "user",
     event: x.event || "new",
     listingType: x.listingType || "properties",
+    deleted: x.deleted === true,
     data: x.createdAt?.toDate ? x.createdAt.toDate() : new Date(),
   };
 }
@@ -183,6 +184,20 @@ function AnteprimaChat({
                     {etichettaGiorno(m.data)}
                   </div>
                 ) : null;
+
+              if (m.deleted) {
+                return (
+                  <div className="chat__riga" key={m.id}>
+                    {separatore}
+                    <div className="msg msg--eliminato">
+                      <span className="msg__testo msg__testo--eliminato">
+                        questo messaggio è stato eliminato
+                      </span>
+                      <span className="msg__ora">{ora(m.data)}</span>
+                    </div>
+                  </div>
+                );
+              }
 
               if (m.type === "listing") {
                 return (

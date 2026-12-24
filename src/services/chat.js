@@ -7,14 +7,26 @@ import {
 } from "firebase/firestore";
 
 import { auth, db } from "../firebase";
+import { eliminaAnnuncioConChat } from "./sincronia";
 
 // Copia il messaggio nella lista dei messaggi eliminati (visibile solo agli
-// admin) e poi lo toglie dalla chat.
+// admin) e poi lo toglie dalla chat. Se il messaggio è collegato a un annuncio,
+// elimina anche l'annuncio e lascia in chat il segnaposto di eliminazione.
 export async function archiviaEdEliminaMessaggio(messaggio) {
   const utente = auth.currentUser;
 
   if (!utente) {
     throw new Error("Devi accedere per eliminare un messaggio.");
+  }
+
+  const collegatoAdAnnuncio =
+    Boolean(messaggio.listingId) &&
+    (messaggio.listingType === "properties" ||
+      messaggio.listingType === "roommateAds");
+
+  if (collegatoAdAnnuncio) {
+    await eliminaAnnuncioConChat(messaggio.listingId, messaggio.listingType);
+    return;
   }
 
   await addDoc(collection(db, "deletedMessages"), {

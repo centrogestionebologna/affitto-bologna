@@ -15,6 +15,7 @@ import PageContainer from "../components/PageContainer";
 import ListingCard from "../components/ListingCard";
 import AnnuncioForm from "../components/AnnuncioForm";
 import { decidiRichiesta, pubblicaInChat } from "../services/annunci";
+import { eliminaAnnuncioConChat } from "../services/sincronia";
 import {
   PROPERTIES,
   ROOMMATES,
@@ -131,7 +132,7 @@ function MieiAnnunci() {
     if (!window.confirm("Sei sicuro di voler eliminare questo annuncio?")) return;
 
     try {
-      await deleteDoc(doc(db, tipo, id));
+      await eliminaAnnuncioConChat(id, tipo);
       setFeedback("Annuncio eliminato.");
       ricarica();
     } catch (error) {
