@@ -1,13 +1,30 @@
-import { percorsoDettaglio } from "../utils/helpers";
+import { useEffect, useRef, useState } from "react";
 
-export default function AnnuncioPopup({ tipo, id, aperto, chiudi }) {
-  if (!aperto || !id) return null;
+import DettaglioAnnuncio from "../pages/DettaglioAnnuncio";
+
+function PopupInterno({ tipo, id, chiudi }) {
+  const [corrente, setCorrente] = useState({ tipo, id });
+  const scorriRef = useRef(null);
+
+  useEffect(() => {
+    const suTasto = (evento) => {
+      if (evento.key === "Escape") chiudi();
+    };
+    window.addEventListener("keydown", suTasto);
+    return () => window.removeEventListener("keydown", suTasto);
+  }, [chiudi]);
+
+  const apriAnnuncio = (nuovoTipo, nuovoId) => {
+    setCorrente({ tipo: nuovoTipo, id: nuovoId });
+    if (scorriRef.current) scorriRef.current.scrollTop = 0;
+  };
 
   return (
     <div
       className="annuncio-popup"
       role="dialog"
       aria-modal="true"
+      aria-label="Dettaglio annuncio"
       onClick={chiudi}
     >
       <div
@@ -22,12 +39,26 @@ export default function AnnuncioPopup({ tipo, id, aperto, chiudi }) {
         >
           ✕
         </button>
-        <iframe
-          title="Annuncio"
-          src={percorsoDettaglio(tipo, id)}
-          className="annuncio-popup__iframe"
-        />
+        <div className="annuncio-popup__scorri" ref={scorriRef}>
+          <DettaglioAnnuncio
+            tipo={corrente.tipo}
+            id={corrente.id}
+            dentroPopup
+            onChiudi={chiudi}
+            onApriAnnuncio={apriAnnuncio}
+          />
+        </div>
       </div>
     </div>
+  );
+}
+
+// Il contenuto del dettaglio viene mostrato direttamente nel popup, senza
+// iframe e senza ricaricare intestazione, chat e menu del sito.
+export default function AnnuncioPopup({ tipo, id, aperto, chiudi }) {
+  if (!aperto || !id) return null;
+
+  return (
+    <PopupInterno key={`${tipo}-${id}`} tipo={tipo} id={id} chiudi={chiudi} />
   );
 }

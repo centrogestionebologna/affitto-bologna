@@ -8,7 +8,7 @@ import { PROPERTIES, punteggioSuggerimento, secondi } from "../utils/helpers";
 // referenti: annunci (o criteri) su cui basare i suggerimenti
 // catalogo: annunci già caricati dalla pagina; se assente li prende dalla cache
 // esclusi: id da non mostrare
-function Suggerimenti({ referenti = [], catalogo, esclusi = [] }) {
+function Suggerimenti({ referenti = [], catalogo, esclusi = [], onApri }) {
   const [caricati, setCaricati] = useState([]);
 
   useEffect(() => {
@@ -57,7 +57,7 @@ function Suggerimenti({ referenti = [], catalogo, esclusi = [] }) {
       <h2 className="sezione__titolo">🏠 Potrebbero interessarti</h2>
       <div className="griglia-annunci">
         {suggeriti.map(({ a }) => (
-          <ListingCard key={a.id} annuncio={a} tipo={PROPERTIES} compatta />
+          <ListingCard key={a.id} annuncio={a} tipo={PROPERTIES} compatta onApri={onApri} />
         ))}
       </div>
     </section>

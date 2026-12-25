@@ -173,9 +173,11 @@ export function ListingInfo({ a, tipo, anteprima = false }) {
 }
 
 // children = pulsanti azione. Il click sulla card apre il dettaglio.
-function ListingCard({ annuncio: a, tipo, compatta = false, children }) {
+// onApri (facoltativo) sostituisce l'apertura del popup, per esempio dentro
+// un altro popup.
+function ListingCard({ annuncio: a, tipo, compatta = false, children, onApri }) {
   const [aperto, setAperto] = useState(false);
-  const apri = () => setAperto(true);
+  const apri = () => (onApri ? onApri(a) : setAperto(true));
   const foto = a.photos?.[0];
 
   return (
@@ -213,12 +215,14 @@ function ListingCard({ annuncio: a, tipo, compatta = false, children }) {
       )}
     </article>
 
-    <AnnuncioPopup
-      tipo={tipo}
-      id={a.id}
-      aperto={aperto}
-      chiudi={() => setAperto(false)}
-    />
+    {!onApri && (
+      <AnnuncioPopup
+        tipo={tipo}
+        id={a.id}
+        aperto={aperto}
+        chiudi={() => setAperto(false)}
+      />
+    )}
     </>
   );
 }

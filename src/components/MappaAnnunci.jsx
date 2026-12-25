@@ -13,29 +13,22 @@ import {
 } from "../utils/helpers";
 import { posizioneVia, viaAnnuncio } from "../utils/vieBologna";
 import POLIGONI_ZONE from "../utils/zonePoligoni.json";
+import POLIGONI_COMUNI from "../utils/zonePoligoniComuni.json";
 
 const BOLOGNA = [44.4949, 11.3426];
 
-// Riquadro di Bologna: comprende tutte le zone, comprese quelle grandi in
-// periferia, fino ai bordi delle città vicine (che restano senza colore).
-const LIMITI_ZONE = {
-  sw: [44.417, 11.226],
-  ne: [44.56, 11.437],
-};
-const LARGHEZZA_SVG = 2400;
-
-// Riquadro della mappa pubblica: copre Bologna e i comuni della provincia
-// fino a Cento, San Pietro in Casale, Molinella, Medicina, Castel San Pietro
-// Terme, Pianoro, Sasso Marconi, Vignola, Castelfranco Emilia e Persiceto.
-const LIMITI_MAPPA = L.latLngBounds([44.33, 10.95], [44.78, 11.73]);
+const LARGHEZZA_SVG = 4000;
 
 const ZONA_PER_NOME = Object.fromEntries(
   ZONE_MAPPA.map((z) => [z.nome, z])
 );
 
-// Poligoni delle zone pronti per il controllo della zona sotto il mouse.
+const POLIGONI_TUTTE = { ...POLIGONI_ZONE, ...POLIGONI_COMUNI };
+
+// Poligoni delle zone pronti per il disegno e il controllo della zona sotto
+// il mouse: quartieri di Bologna e comuni della provincia.
 const ZONE = ZONE_MAPPA.map((z) => {
-  const anello = (POLIGONI_ZONE[z.nome] || [])[0] || [];
+  const anello = (POLIGONI_TUTTE[z.nome] || [])[0] || [];
   let minLat = Infinity;
   let maxLat = -Infinity;
   let minLng = Infinity;
@@ -48,6 +41,28 @@ const ZONE = ZONE_MAPPA.map((z) => {
   });
   return { ...z, anello, bbox: [minLat, maxLat, minLng, maxLng] };
 }).filter((z) => z.anello.length >= 3);
+
+// Riquadro dell'immagine con tutte le zone colorate: comprende i quartieri
+// di Bologna e i 10 comuni della provincia.
+const LIMITI_ZONE = (() => {
+  let minLat = Infinity;
+  let maxLat = -Infinity;
+  let minLng = Infinity;
+  let maxLng = -Infinity;
+  ZONE.forEach(({ anello }) => {
+    anello.forEach(([lat, lng]) => {
+      if (lat < minLat) minLat = lat;
+      if (lat > maxLat) maxLat = lat;
+      if (lng < minLng) minLng = lng;
+      if (lng > maxLng) maxLng = lng;
+    });
+  });
+  const margine = 0.01;
+  return {
+    sw: [minLat - margine, minLng - margine],
+    ne: [maxLat + margine, maxLng + margine],
+  };
+})();
 
 function dentroAnello(lat, lng, anello) {
   let dentro = false;
@@ -455,7 +470,9 @@ function MappaAnnunci({ annunci = [], tipo, singolo = false }) {
         mappa.setView([vistaSingola.lat, vistaSingola.lng], 16);
         return;
       }
-      mappa.fitBounds(LIMITI_MAPPA, { padding: [2, 2], maxZoom: 13 });
+      // Vista iniziale ravvicinata su Bologna città. I comuni della
+      // provincia restano visibili allontanando la mappa.
+      mappa.setView(BOLOGNA, 12);
     };
     const timer = window.setTimeout(adatta, 150);
     const timer2 = window.setTimeout(adatta, 600);

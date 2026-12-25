@@ -15,9 +15,25 @@ import { caricaAnnunci } from "../services/annunciCache";
 import { PROPERTIES } from "../utils/helpers";
 import { tornaIndietro } from "../utils/navigazione";
 
+function Contenitore({ dentroPopup, children }) {
+  if (dentroPopup) {
+    return <div className="annuncio-popup__dettaglio">{children}</div>;
+  }
+  return <PageContainer>{children}</PageContainer>;
+}
+
 // tipo: "properties" | "roommateAds"
-function DettaglioAnnuncio({ tipo = PROPERTIES }) {
-  const { id } = useParams();
+// dentroPopup: mostra solo il contenuto del dettaglio, senza la cornice
+// della pagina (usato dal popup degli annunci).
+function DettaglioAnnuncio({
+  tipo = PROPERTIES,
+  id: idProp,
+  dentroPopup = false,
+  onChiudi,
+  onApriAnnuncio,
+}) {
+  const { id: idPagina } = useParams();
+  const id = idProp ?? idPagina;
   const navigate = useNavigate();
   const { favIds, toggle } = useFavorites();
 
@@ -93,26 +109,28 @@ function DettaglioAnnuncio({ tipo = PROPERTIES }) {
 
   if (caricamento) {
     return (
-      <PageContainer>
+      <Contenitore dentroPopup={dentroPopup}>
         <p className="caricamento">Caricamento annuncio...</p>
-      </PageContainer>
+      </Contenitore>
     );
   }
 
   if (errore || !annuncio) {
     return (
-      <PageContainer>
-        <button
-          type="button"
-          className="btn btn--sec"
-          onClick={() => tornaIndietro(navigate, paginaIndietro)}
-        >
-          ← Indietro
-        </button>
+      <Contenitore dentroPopup={dentroPopup}>
+        {!dentroPopup && (
+          <button
+            type="button"
+            className="btn btn--sec"
+            onClick={() => tornaIndietro(navigate, paginaIndietro)}
+          >
+            ← Indietro
+          </button>
+        )}
         <div className="vuoto">
           <p>{errore || "Questo annuncio non esiste o è stato eliminato."}</p>
         </div>
-      </PageContainer>
+      </Contenitore>
     );
   }
 
@@ -123,14 +141,16 @@ function DettaglioAnnuncio({ tipo = PROPERTIES }) {
   const haFoto = annuncio.photos?.length > 0;
 
   return (
-    <PageContainer>
-      <button
-        type="button"
-        className="btn btn--sec btn--piccolo"
-        onClick={() => tornaIndietro(navigate, paginaIndietro)}
-      >
-        ← Indietro
-      </button>
+    <Contenitore dentroPopup={dentroPopup}>
+      {!dentroPopup && (
+        <button
+          type="button"
+          className="btn btn--sec btn--piccolo"
+          onClick={() => tornaIndietro(navigate, paginaIndietro)}
+        >
+          ← Indietro
+        </button>
+      )}
 
       <div className={"dettaglio" + (haFoto ? "" : " dettaglio--senza-foto")}>
         {haFoto && <PhotoGallery photos={annuncio.photos} alt={annuncio.title} />}
@@ -155,7 +175,11 @@ function DettaglioAnnuncio({ tipo = PROPERTIES }) {
 
           <div className="card__azioni">
             {mio ? (
-              <Link to="/annunci" className="btn btn--primario">
+              <Link
+                to="/annunci"
+                className="btn btn--primario"
+                onClick={dentroPopup ? onChiudi : undefined}
+              >
                 ✏ Gestisci il tuo annuncio
               </Link>
             ) : (
@@ -177,9 +201,17 @@ function DettaglioAnnuncio({ tipo = PROPERTIES }) {
       )}
 
       {tipo === PROPERTIES && (
-        <Suggerimenti referenti={[annuncio]} esclusi={[annuncio.id]} />
+        <Suggerimenti
+          referenti={[annuncio]}
+          esclusi={[annuncio.id]}
+          onApri={
+            dentroPopup && onApriAnnuncio
+              ? (suggerito) => onApriAnnuncio(PROPERTIES, suggerito.id)
+              : undefined
+          }
+        />
       )}
-    </PageContainer>
+    </Contenitore>
   );
 }
 
