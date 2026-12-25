@@ -8,6 +8,8 @@ import {
 } from "firebase/firestore";
 
 import { db } from "../firebase";
+import { caricaAnnunci } from "../services/annunciCache";
+import { messaggioAnnuncio, testoAnnuncioChat } from "../utils/helpers";
 
 const COLORI = ["#1f7a8c", "#7b4fa3", "#2d7d46", "#b0356a", "#3a5fb0", "#a0701a"];
 
@@ -81,7 +83,9 @@ function leggiMessaggio(documento) {
     guest: x.guest === true || !x.senderId,
     senderRole: x.senderRole || "user",
     event: x.event || "new",
+    listingId: x.listingId || "",
     listingType: x.listingType || "properties",
+    listingTitle: x.listingTitle || "",
     deleted: x.deleted === true,
     data: x.createdAt?.toDate ? x.createdAt.toDate() : new Date(),
   };
@@ -89,6 +93,7 @@ function leggiMessaggio(documento) {
 
 function AnteprimaChat({
   onAccedi,
+  onAccediEmail,
   onOspite,
   caricamento = false,
   errore = "",
@@ -98,6 +103,12 @@ function AnteprimaChat({
   const [messaggi, setMessaggi] = useState(null);
   const [fissati, setFissati] = useState([]);
   const [logoOk, setLogoOk] = useState(true);
+  const [catalogo, setCatalogo] = useState([]);
+  const [mostraEmail, setMostraEmail] = useState(false);
+  const [registrati, setRegistrati] = useState(false);
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [erroreLocale, setErroreLocale] = useState("");
 
   const listaRef = useRef(null);
 
@@ -134,6 +145,8 @@ function AnteprimaChat({
             id: d.id,
             senderName: d.data().senderName || "Utente",
             text: d.data().text || "Messaggio fissato",
+            listingId: d.data().listingId || "",
+            listingType: d.data().listingType || "",
           }))
         ),
       (error) => console.error("Messaggi fissati non disponibili:", error)
@@ -146,11 +159,50 @@ function AnteprimaChat({
   }, []);
 
   useEffect(() => {
+    let attivo = true;
+    caricaAnnunci()
+      .then((dati) => {
+        if (attivo) setCatalogo([...dati.properties, ...dati.roommateAds]);
+      })
+      .catch(() => {});
+    return () => {
+      attivo = false;
+    };
+  }, []);
+
+  useEffect(() => {
     const el = listaRef.current;
     if (el) el.scrollTop = el.scrollHeight;
   }, [messaggi]);
 
+  const inviaEmail = async (e) => {
+    e.preventDefault();
+    if (!email.trim() || !password) {
+      setErroreLocale("Inserisci email e password.");
+      return;
+    }
+    setErroreLocale("");
+    if (onAccediEmail) {
+      await onAccediEmail(email.trim().toLowerCase(), password, registrati);
+    }
+  };
+
   const lista = messaggi && messaggi.length > 0 ? messaggi : DEMO;
+  const fissato = fissati[0];
+  const fissatoAnnuncio = Boolean(fissato?.listingId && fissato?.listingType);
+  const testoFissato = fissato
+    ? fissatoAnnuncio
+      ? testoAnnuncioChat(
+          {
+            listingId: fissato.listingId,
+            listingType: fissato.listingType,
+            listingTitle: "",
+            text: fissato.text,
+          },
+          catalogo
+        )
+      : fissato.text
+    : "";
 
   return (
     <div className="anteprima">
@@ -160,15 +212,15 @@ function AnteprimaChat({
 
       <div className="anteprima__chat">
         <div className="anteprima__contenuto" aria-hidden="true">
-          {fissati.length > 0 && (
+          {fissato && (
             <div className="chat-pin">
               <div className="chat-pin__contenuto">
                 <span className="chat-pin__icona">📌</span>
                 <span className="chat-pin__testi">
                   <strong className="chat-pin__autore">
-                    {fissati[0].senderName}
+                    {fissatoAnnuncio ? "📢 Annuncio" : fissato.senderName}
                   </strong>
-                  <span className="chat-pin__anteprima">{fissati[0].text}</span>
+                  <span className="chat-pin__anteprima">{testoFissato}</span>
                 </span>
               </div>
             </div>
@@ -199,7 +251,7 @@ function AnteprimaChat({
                 );
               }
 
-              if (m.type === "listing") {
+              if (messaggioAnnuncio(m)) {
                 return (
                   <div className="chat__riga-annuncio" key={m.id}>
                     {separatore}
@@ -211,7 +263,7 @@ function AnteprimaChat({
                           : "Nuovo annuncio"}
                       </span>
                       <span className="chat__annuncio-testo" style={{ whiteSpace: "pre-line" }}>
-                        {m.text}
+                        {testoAnnuncioChat(m, catalogo)}
                       </span>
                       <time>{ora(m.data)}</time>
                     </div>
@@ -277,8 +329,8 @@ function AnteprimaChat({
           </div>
 
           <p className="gruppo-sheet__info">
-            Accedi per leggere tutta la chat, cercare casa e coinquilini e
-            pubblicare i tuoi annunci.
+            Accedi per contattare, salvare i preferiti e pubblicare annunci.
+            Come ospite puoi vedere case e coinquilini e scrivere in chat.
           </p>
 
           {typeof iscritti === "number" && (
@@ -300,14 +352,101 @@ function AnteprimaChat({
             </p>
           )}
 
-          <button
-            type="button"
-            className="gruppo-sheet__bottone"
-            onClick={onAccedi}
-            disabled={caricamento}
-          >
-            {caricamento ? "Accesso in corso..." : "Accedi o registrati con Google"}
-          </button>
+          {!mostraEmail ? (
+            <>
+              <button
+                type="button"
+                className="gruppo-sheet__bottone"
+                onClick={onAccedi}
+                disabled={caricamento}
+              >
+                {caricamento ? "Accesso in corso..." : "Accedi con Google"}
+              </button>
+
+              <button
+                type="button"
+                className="gruppo-sheet__bottone gruppo-sheet__bottone--secondario"
+                onClick={() => {
+                  setMostraEmail(true);
+                  setErroreLocale("");
+                }}
+                disabled={caricamento}
+              >
+                ✉ Accedi con email
+              </button>
+            </>
+          ) : (
+            <form className="gruppo-sheet__email" onSubmit={inviaEmail}>
+              <label htmlFor="login-email">Email</label>
+              <input
+                id="login-email"
+                type="email"
+                autoComplete="email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="nome@esempio.it"
+              />
+
+              <label htmlFor="login-password">Password</label>
+              <input
+                id="login-password"
+                type="password"
+                autoComplete={registrati ? "new-password" : "current-password"}
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder="Almeno 6 caratteri"
+              />
+
+              {erroreLocale && (
+                <p className="gruppo-sheet__errore" role="alert">
+                  {erroreLocale}
+                </p>
+              )}
+
+              <button
+                type="submit"
+                className="gruppo-sheet__bottone"
+                disabled={caricamento}
+              >
+                {caricamento
+                  ? "Accesso in corso..."
+                  : registrati
+                    ? "Crea account con email"
+                    : "Accedi con email"}
+              </button>
+
+              <div className="gruppo-sheet__riga-link">
+                <button
+                  type="button"
+                  className="gruppo-sheet__link"
+                  onClick={() => {
+                    setRegistrati((valore) => !valore);
+                    setErroreLocale("");
+                  }}
+                >
+                  {registrati
+                    ? "Hai già un account? Accedi"
+                    : "Non hai un account? Registrati"}
+                </button>
+                <button
+                  type="button"
+                  className="gruppo-sheet__link"
+                  onClick={() => {
+                    setMostraEmail(false);
+                    setErroreLocale("");
+                  }}
+                >
+                  ← Tutte le opzioni
+                </button>
+              </div>
+            </form>
+          )}
+
+          {errore && !mostraEmail && (
+            <p className="gruppo-sheet__errore" role="alert">
+              {errore}
+            </p>
+          )}
 
           {onOspite && (
             <button
@@ -321,8 +460,9 @@ function AnteprimaChat({
           )}
 
           <p className="gruppo-sheet__nota">
-            Come ospite puoi leggere e scrivere, ma il tuo nome non sarà
-            visibile.
+            Come ospite puoi vedere case e coinquilini e scrivere in chat, ma
+            il tuo nome non sarà visibile. Contatti e link sono visibili solo
+            agli utenti registrati.
           </p>
         </section>
       </div>

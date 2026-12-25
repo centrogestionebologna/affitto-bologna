@@ -8,6 +8,12 @@ const WORKER_MAPPA =
   "https://affitto-bologna-mappa.centrogestionebologna.workers.dev";
 
 const CHIAVE_CACHE = "affitto_annunci_cache_v1";
+const CHIAVE_CACHE_OSPITE = "affitto_annunci_cache_ospite_v1";
+
+// La copia degli ospiti ha dati già filtrati (senza contatti né link) e
+// resta separata da quella degli utenti registrati.
+const chiaveCache = () =>
+  auth.currentUser ? CHIAVE_CACHE : CHIAVE_CACHE_OSPITE;
 
 // Per questo tempo il browser usa la copia locale senza nemmeno chiedere
 // la versione al Worker. Scaduto il tempo controlla solo la versione:
@@ -78,9 +84,9 @@ function preparaElenco(lista) {
   return Array.isArray(lista) ? lista.map(preparaAnnuncio) : [];
 }
 
-function leggiCacheLocale() {
+function leggiCacheLocale(chiave) {
   try {
-    const raw = localStorage.getItem(CHIAVE_CACHE);
+    const raw = localStorage.getItem(chiave);
     if (!raw) return null;
 
     const dati = JSON.parse(raw);
@@ -107,7 +113,7 @@ function leggiCacheLocale() {
 
 function scriviCacheLocale(dati) {
   try {
-    localStorage.setItem(CHIAVE_CACHE, JSON.stringify(dati));
+    localStorage.setItem(dati.chiave, JSON.stringify(dati));
   } catch {
     // Memoria piena o localStorage non disponibile: resta la copia in memoria.
   }
@@ -124,14 +130,16 @@ async function tokenUtente() {
 }
 
 async function scaricaDalWorker(versioneConosciuta) {
-  const token = await tokenUtente();
-  if (!token) throw new Error("Accesso richiesto.");
+  const utente = auth.currentUser;
+  const token = utente ? await tokenUtente() : "";
+  if (utente && !token) throw new Error("Accesso richiesto.");
 
   const controller = new AbortController();
   const timer = window.setTimeout(() => controller.abort(), ATTESA_MASSIMA_MS);
 
   try {
-    const headers = { Authorization: `Bearer ${token}` };
+    const headers = {};
+    if (token) headers.Authorization = `Bearer ${token}`;
     if (versioneConosciuta) {
       headers["If-None-Match"] = `"${versioneConosciuta}"`;
     }
@@ -171,6 +179,10 @@ async function scaricaDalWorker(versioneConosciuta) {
 // Ultimo ripiego se il Worker non è ancora aggiornato o non risponde:
 // lettura diretta da Firestore (tutti gli annunci, anche non attivi).
 async function scaricaDaFirestore() {
+  if (!auth.currentUser) {
+    throw new Error("Worker annunci non disponibile.");
+  }
+
   const [snapCase, snapCoinq] = await Promise.all([
     getDocs(collection(db, PROPERTIES)),
     getDocs(collection(db, ROOMMATES)),
@@ -191,7 +203,10 @@ async function scaricaDaFirestore() {
 // Restituisce tutti gli annunci (attivi e non). Le pagine filtrano
 // status === "active" per liste e mappa; i preferiti usano anche i non attivi.
 export async function caricaAnnunci({ forza = false } = {}) {
-  const locale = leggiCacheLocale() || cacheMemoria;
+  const chiave = chiaveCache();
+  const inMemoria =
+    cacheMemoria && cacheMemoria.chiave === chiave ? cacheMemoria : null;
+  const locale = leggiCacheLocale(chiave) || inMemoria;
   const adesso = Date.now();
 
   if (
@@ -209,13 +224,14 @@ export async function caricaAnnunci({ forza = false } = {}) {
       const esito = await scaricaDalWorker(locale?.versione);
 
       if (esito.nonModificato && locale) {
-        const aggiornata = { ...locale, controllatoAt: adesso };
+        const aggiornata = { ...locale, chiave, controllatoAt: adesso };
         cacheMemoria = aggiornata;
         scriviCacheLocale(aggiornata);
         return aggiornata;
       }
 
       const dati = {
+        chiave,
         versione: esito.versione,
         aggiornatoAt: esito.aggiornatoAt,
         controllatoAt: adesso,
@@ -232,6 +248,7 @@ export async function caricaAnnunci({ forza = false } = {}) {
         // Riprova tra un minuto, continuando a usare la copia locale.
         const aggiornata = {
           ...locale,
+          chiave,
           controllatoAt: adesso - INTERVALLO_CONTROLLO_MS + 60000,
         };
         cacheMemoria = aggiornata;
@@ -240,6 +257,7 @@ export async function caricaAnnunci({ forza = false } = {}) {
 
       const diretto = await scaricaDaFirestore();
       const dati = {
+        chiave,
         versione: "",
         aggiornatoAt: "",
         controllatoAt: adesso - INTERVALLO_CONTROLLO_MS + 60000,
@@ -261,6 +279,7 @@ export function svuotaCacheLocaleAnnunci() {
   cacheMemoria = null;
   try {
     localStorage.removeItem(CHIAVE_CACHE);
+    localStorage.removeItem(CHIAVE_CACHE_OSPITE);
   } catch {
     // niente da fare
   }

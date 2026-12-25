@@ -1,12 +1,28 @@
 import { useEffect, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
-import { GoogleAuthProvider, signInWithPopup } from "firebase/auth";
+import {
+  GoogleAuthProvider,
+  createUserWithEmailAndPassword,
+  signInWithEmailAndPassword,
+  signInWithPopup,
+} from "firebase/auth";
 import { doc, onSnapshot } from "firebase/firestore";
 
 import { auth, db } from "../firebase";
 import AnteprimaChat from "../components/AnteprimaChat";
 import { preparaProfilo } from "../services/accesso";
 import { registraAccesso } from "../services/statistiche";
+
+const ERRORI_EMAIL = {
+  "auth/invalid-credential": "Email o password non corretti.",
+  "auth/wrong-password": "Email o password non corretti.",
+  "auth/user-not-found": "Email o password non corretti.",
+  "auth/invalid-email": "Indirizzo email non valido.",
+  "auth/email-already-in-use": "Esiste già un account con questa email. Accedi.",
+  "auth/weak-password": "La password deve avere almeno 6 caratteri.",
+  "auth/too-many-requests": "Troppi tentativi. Riprova tra qualche minuto.",
+  "auth/operation-not-allowed": "Accesso con email non disponibile.",
+};
 
 function Login() {
   const navigate = useNavigate();
@@ -35,6 +51,17 @@ function Login() {
     );
   }, []);
 
+  const dopoAccesso = () => {
+    // Se l'accesso è partito da un CONTATTA o da un link in chat,
+    // torna alla chat per completare l'azione.
+    if (
+      location.state?.motivo === "contatto" ||
+      location.state?.motivo === "link"
+    ) {
+      navigate("/chat", { replace: true });
+    }
+  };
+
   const loginGoogle = async () => {
     setCaricamento(true);
     setErrore("");
@@ -42,15 +69,7 @@ function Login() {
     try {
       const result = await signInWithPopup(auth, new GoogleAuthProvider());
       await preparaProfilo(result.user);
-
-      // Se l'accesso è partito da un CONTATTA o da un link in chat,
-      // torna alla chat per completare l'azione.
-      if (
-        location.state?.motivo === "contatto" ||
-        location.state?.motivo === "link"
-      ) {
-        navigate("/chat", { replace: true });
-      }
+      dopoAccesso();
     } catch (error) {
       console.error(error);
       if (error.code !== "auth/popup-closed-by-user") {
@@ -60,9 +79,27 @@ function Login() {
     }
   };
 
+  const loginEmail = async (email, password, registrati) => {
+    setCaricamento(true);
+    setErrore("");
+
+    try {
+      const result = registrati
+        ? await createUserWithEmailAndPassword(auth, email, password)
+        : await signInWithEmailAndPassword(auth, email, password);
+      await preparaProfilo(result.user);
+      dopoAccesso();
+    } catch (error) {
+      console.error(error);
+      setErrore(ERRORI_EMAIL[error.code] || "Accesso non riuscito. Riprova.");
+      setCaricamento(false);
+    }
+  };
+
   return (
     <AnteprimaChat
       onAccedi={loginGoogle}
+      onAccediEmail={loginEmail}
       onOspite={() => navigate("/chat")}
       caricamento={caricamento}
       errore={errore}

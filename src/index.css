@@ -2470,8 +2470,8 @@ button.menu-navigazione__voce {
 
 .chat__campanella-wrap {
   position: absolute;
-  top: 6px;
-  right: 6px;
+  top: 8px;
+  right: 8px;
   z-index: 40;
   display: flex;
   flex-direction: column;
@@ -2488,16 +2488,16 @@ button.menu-navigazione__voce {
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 26px;
-  height: 26px;
+  width: 44px;
+  height: 44px;
   padding: 0;
   border: 1px solid var(--bordo);
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.9);
-  box-shadow: 0 1px 4px rgba(22, 33, 30, 0.18);
-  font-size: 0.78rem;
+  background: rgba(255, 255, 255, 0.94);
+  box-shadow: 0 2px 8px rgba(22, 33, 30, 0.22);
+  font-size: 1.4rem;
   line-height: 1;
-  opacity: 0.85;
+  opacity: 0.95;
   cursor: pointer;
 }
 
@@ -3126,6 +3126,141 @@ button.menu-navigazione__voce {
 
 .chat__annuncio-bottone:hover {
   background: #fff8e1;
+}
+
+/* =========================================================
+   LOGIN CON EMAIL, MESSAGGI FISSATI FUORI FINESTRA, OSPITI
+   ========================================================= */
+
+.gruppo-sheet__bottone--secondario {
+  margin-top: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.45);
+  background: transparent;
+  color: #fff;
+}
+
+.gruppo-sheet__bottone--secondario:hover {
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.gruppo-sheet__email {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+  text-align: left;
+}
+
+.gruppo-sheet__email label {
+  margin-top: 4px;
+  font: 600 0.82rem var(--font-testo);
+  color: #d8e1df;
+}
+
+.gruppo-sheet__email input {
+  min-height: 44px;
+  padding: 10px 14px;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.08);
+  color: #fff;
+  font: 500 0.95rem var(--font-testo);
+}
+
+.gruppo-sheet__email input::placeholder {
+  color: rgba(255, 255, 255, 0.5);
+}
+
+.gruppo-sheet__email .gruppo-sheet__errore {
+  margin: 4px 0 0;
+  text-align: left;
+}
+
+.gruppo-sheet__riga-link {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.gruppo-sheet__link {
+  padding: 4px 0;
+  border: 0;
+  background: none;
+  color: #9fe3cf;
+  font: 600 0.82rem var(--font-testo);
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.chat-pin-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 2000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 18px;
+  background: rgba(11, 20, 26, 0.55);
+}
+
+.chat-pin-modal__box {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: min(100%, 440px);
+  max-height: 80dvh;
+  overflow-y: auto;
+  padding: 16px;
+  border-radius: 18px;
+  background: #fff;
+  color: var(--inchiostro);
+  box-shadow: 0 12px 34px rgba(0, 0, 0, 0.3);
+}
+
+.chat-pin-modal__testa {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.chat-pin-modal__chiudi {
+  border: 0;
+  background: none;
+  font-size: 1rem;
+  cursor: pointer;
+}
+
+.chat-pin-modal__autore {
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: var(--primario-scuro);
+}
+
+.chat-pin-modal__testo {
+  margin: 0;
+  font-size: 0.98rem;
+  line-height: 1.45;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
+.chat-pin-modal__nota {
+  margin: 0;
+  font-size: 0.76rem;
+}
+
+.azioni-ospite {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+.azioni-ospite p {
+  margin: 0;
 }
 
 .mappa-popup__apri {

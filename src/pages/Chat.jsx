@@ -23,10 +23,13 @@ import { registraAccesso } from "../services/statistiche";
 import { archiviaEdEliminaMessaggio } from "../services/chat";
 import { pubblicaAnnuncioDaMessaggio } from "../services/sincronia";
 import { ricordaAnnuncioOspiteLocale } from "../services/ospiti";
+import { caricaAnnunci } from "../services/annunciCache";
 import {
   ROOMMATES,
+  messaggioAnnuncio,
   nomePubblico,
   secondi,
+  testoAnnuncioChat,
 } from "../utils/helpers";
 import { mascheraContatti, mascheraLink, trovaLink } from "../utils/contatti";
 import { MenuNavigazione } from "../components/Navbar";
@@ -122,6 +125,8 @@ const [indiceFissato, setIndiceFissato] = useState(0);
   const [avvisoNotifiche, setAvvisoNotifiche] = useState("");
   const [caricandoPrecedenti, setCaricandoPrecedenti] = useState(false);
   const [haPrecedenti, setHaPrecedenti] = useState(true);
+  const [catalogo, setCatalogo] = useState([]);
+  const [fissatoDaMostrare, setFissatoDaMostrare] = useState(null);
 
   const listaRef = useRef(null);
   const messaggiRef = useRef({});
@@ -207,6 +212,20 @@ const [indiceFissato, setIndiceFissato] = useState(0);
       (snap) => setImpostazioni(snap.exists() ? snap.data() : {}),
       () => setImpostazioni({})
     );
+  }, []);
+
+  // Serve a mostrare tipologia, zona, prezzo e cuore rosa/blu dei messaggi
+  // che annunciano un annuncio, anche se il testo salvato è quello vecchio.
+  useEffect(() => {
+    let attivo = true;
+    caricaAnnunci()
+      .then((dati) => {
+        if (attivo) setCatalogo([...dati.properties, ...dati.roommateAds]);
+      })
+      .catch(() => {});
+    return () => {
+      attivo = false;
+    };
   }, []);
 
   // Stato delle richieste di contatto inviate dal lettore: serve a capire
@@ -522,17 +541,19 @@ const fissaMessaggio = async (messaggio) => {
   if (!isAdmin) return;
 
   try {
+    const annuncioChat = messaggioAnnuncio(messaggio);
     await setDoc(doc(db, "chatPins", messaggio.id), {
       messageId: messaggio.id,
       type: messaggio.type || "user",
-      text: messaggio.text || "",
+      text: annuncioChat
+        ? testoAnnuncioChat(messaggio, catalogo)
+        : messaggio.text || "",
       senderId: messaggio.senderId || "",
-      senderName:
-        messaggio.type === "listing"
-          ? "Annuncio"
-          : autoreOspite(messaggio)
-            ? "Ospite"
-            : messaggio.senderName || "Utente",
+      senderName: annuncioChat
+        ? "Annuncio"
+        : autoreOspite(messaggio)
+          ? "Ospite"
+          : messaggio.senderName || "Utente",
       listingId: messaggio.listingId || null,
       listingType: messaggio.listingType || null,
       pinnedBy: uid,
@@ -571,26 +592,26 @@ const cambiaMessaggioFissato = (direzione) => {
   });
 };
 
-const raggiungiMessaggio = (messageId) => {
-  const elemento = messaggiRef.current[messageId];
+const apriFissato = (fissato) => {
+  const elemento = messaggiRef.current[fissato.messageId];
 
-  if (!elemento) {
-    setErrore(
-      "Il messaggio originale non è tra quelli caricati. Usa «Carica messaggi precedenti»."
-    );
+  if (elemento) {
+    elemento.scrollIntoView({
+      behavior: "smooth",
+      block: "center",
+    });
+
+    elemento.classList.add("chat__messaggio--evidenziato");
+
+    window.setTimeout(() => {
+      elemento.classList.remove("chat__messaggio--evidenziato");
+    }, 1800);
     return;
   }
 
-  elemento.scrollIntoView({
-    behavior: "smooth",
-    block: "center",
-  });
-
-  elemento.classList.add("chat__messaggio--evidenziato");
-
-  window.setTimeout(() => {
-    elemento.classList.remove("chat__messaggio--evidenziato");
-  }, 1800);
+  // Il messaggio fissato non è tra quelli caricati (es. è fuori dagli ultimi
+  // 30): mostriamo il contenuto completo salvato nel pin.
+  setFissatoDaMostrare(fissato);
 };
 
 const elimina = async (messaggio) => {
@@ -664,6 +685,23 @@ useEffect(() => {
     m.createdAt?.toDate ? m.createdAt.toDate() : new Date()
   );
 
+  const fissatoMostrato = fissatoDaMostrare;
+  const fissatoMostratoAnnuncio = Boolean(
+    fissatoMostrato?.listingId && fissatoMostrato?.listingType
+  );
+  const testoFissatoMostrato = fissatoMostrato
+    ? fissatoMostratoAnnuncio
+      ? testoAnnuncioChat(
+          {
+            listingId: fissatoMostrato.listingId,
+            listingType: fissatoMostrato.listingType,
+            text: fissatoMostrato.text,
+          },
+          catalogo
+        )
+      : mascheraLink(fissatoMostrato.text || "") || "Messaggio fissato"
+    : "";
+
   return (
     <section className={"chat" + (tastiera ? " chat--tastiera" : "")}>
 
@@ -677,7 +715,8 @@ useEffect(() => {
             <strong>
               {puoScrivere ? "Stai scrivendo" : "Stai leggendo"} come ospite.
             </strong>{" "}
-            Il tuo nome non sarà visibile. Vedi gli ultimi 30 messaggi.
+            Il tuo nome non sarà visibile. Vedi gli ultimi 30 messaggi e dal
+            menu puoi aprire Casa e Coinquilini.
           </p>
           <button
             type="button"
@@ -694,12 +733,8 @@ useEffect(() => {
     <button
       type="button"
       className="chat-pin__contenuto"
-      onClick={() =>
-        raggiungiMessaggio(
-          messaggiFissati[indiceFissato].messageId
-        )
-      }
-      title="Vai al messaggio originale"
+      onClick={() => apriFissato(messaggiFissati[indiceFissato])}
+      title="Vedi il messaggio fissato"
     >
       <span className="chat-pin__icona" aria-hidden="true">
         📌
@@ -707,13 +742,23 @@ useEffect(() => {
 
       <span className="chat-pin__testi">
         <strong className="chat-pin__autore">
-          {messaggiFissati[indiceFissato].senderName ||
-            "Utente"}
+          {messaggiFissati[indiceFissato].listingId
+            ? "📢 Annuncio"
+            : messaggiFissati[indiceFissato].senderName || "Utente"}
         </strong>
 
         <span className="chat-pin__anteprima">
-          {mascheraLink(messaggiFissati[indiceFissato].text || "") ||
-            "Messaggio fissato"}
+          {messaggiFissati[indiceFissato].listingId
+            ? testoAnnuncioChat(
+                {
+                  listingId: messaggiFissati[indiceFissato].listingId,
+                  listingType: messaggiFissati[indiceFissato].listingType,
+                  text: messaggiFissati[indiceFissato].text,
+                },
+                catalogo
+              )
+            : mascheraLink(messaggiFissati[indiceFissato].text || "") ||
+              "Messaggio fissato"}
         </span>
       </span>
     </button>
@@ -846,7 +891,7 @@ useEffect(() => {
             );
           }
 
-          if (m.type === "listing") {
+          if (messaggioAnnuncio(m)) {
             return (
               <div
   className="chat__riga-annuncio"
@@ -866,7 +911,7 @@ useEffect(() => {
                     {m.event === "reactivated" ? "Di nuovo disponibile" : "Nuovo annuncio"}
                   </span>
                   <span className="chat__annuncio-testo" style={{ whiteSpace: "pre-line" }}>
-                    {m.text}
+                    {testoAnnuncioChat(m, catalogo)}
                   </span>
                   <div className="chat__annuncio-azioni">
                     <button
@@ -883,7 +928,7 @@ useEffect(() => {
                         });
                       }}
                     >
-                      CONTATTA
+                      📩 CONTATTA
                     </button>
                   </div>
                   <time>{ora(data)}</time>
@@ -1094,7 +1139,7 @@ useEffect(() => {
       ➤
     </button>
 
-    {utente && <MenuNavigazione className="menu-navigazione--chat" />}
+    <MenuNavigazione className="menu-navigazione--chat" />
   </form>
 ) : (
   <div className="chat__input chat__input--bloccato">
@@ -1106,9 +1151,69 @@ useEffect(() => {
         : "🔒 In questa chat possono scrivere solo gli amministratori."}
     </p>
 
-    {utente && <MenuNavigazione className="menu-navigazione--chat" />}
+    <MenuNavigazione className="menu-navigazione--chat" />
   </div>
 )}
+
+      {fissatoMostrato && (
+        <div
+          className="chat-pin-modal"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Messaggio fissato"
+          onClick={() => setFissatoDaMostrare(null)}
+        >
+          <div
+            className="chat-pin-modal__box"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="chat-pin-modal__testa">
+              <strong>📌 Messaggio fissato</strong>
+              <button
+                type="button"
+                className="chat-pin-modal__chiudi"
+                onClick={() => setFissatoDaMostrare(null)}
+                aria-label="Chiudi"
+              >
+                ✕
+              </button>
+            </div>
+
+            {!fissatoMostratoAnnuncio && (
+              <span className="chat-pin-modal__autore">
+                {fissatoMostrato.senderName || "Utente"}
+              </span>
+            )}
+
+            <p className="chat-pin-modal__testo">{testoFissatoMostrato}</p>
+
+            {fissatoMostratoAnnuncio && (
+              <button
+                type="button"
+                className="btn btn--primario"
+                onClick={() => {
+                  setFissatoDaMostrare(null);
+                  if (!utente) {
+                    navigate("/", { state: { motivo: "contatto" } });
+                    return;
+                  }
+                  setAnnuncioAperto({
+                    tipo: fissatoMostrato.listingType,
+                    id: fissatoMostrato.listingId,
+                  });
+                }}
+              >
+                📩 CONTATTA
+              </button>
+            )}
+
+            <p className="chat-pin-modal__nota tenue">
+              Questo messaggio è fuori dagli ultimi messaggi caricati nella
+              chat.
+            </p>
+          </div>
+        </div>
+      )}
 
       <AnnuncioPopup
         tipo={annuncioAperto?.tipo}

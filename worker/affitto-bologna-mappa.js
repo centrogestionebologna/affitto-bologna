@@ -57,6 +57,17 @@ const ZONE = [
   "Santa Viola",
   "Saragozza - San Luca",
   "Via Toscana - S. Ruffillo - Monte Donato",
+  // Comuni della provincia coperti dalla mappa e dagli annunci.
+  "San Pietro in Casale",
+  "Cento",
+  "San Giovanni in Persiceto",
+  "Castelfranco Emilia",
+  "Vignola",
+  "Sasso Marconi",
+  "Pianoro",
+  "Castel San Pietro Terme",
+  "Medicina",
+  "Molinella",
 ];
 
 const TIPOLOGIE = [
@@ -652,9 +663,13 @@ async function geocodifica(indirizzo, zona = "") {
   if (!pulito) return null;
 
   // La zona nel testo di ricerca confonde Nominatim (es. "Cirenaica - Massarenti - Scandellara"),
-  // quindi si cerca prima solo via + Bologna; la zona resta un'informazione
+  // quindi si cerca prima solo l'indirizzo; la zona resta un'informazione
   // accessoria per l'annuncio.
-  const query = /bologna/i.test(pulito) ? pulito : `${pulito}, Bologna, Italia`;
+  const query = /italia/i.test(pulito)
+    ? pulito
+    : /bologna/i.test(pulito)
+      ? pulito
+      : `${pulito}, Italia`;
 
   const chiave = query.toLowerCase();
   if (cacheGeocode.has(chiave)) return cacheGeocode.get(chiave);
@@ -671,9 +686,9 @@ async function geocodifica(indirizzo, zona = "") {
   url.searchParams.set("countrycodes", "it");
   url.searchParams.set("addressdetails", "1");
   url.searchParams.set("accept-language", "it");
-  // Limita la ricerca all'area urbana di Bologna per evitare risultati
-  // fuori città (es. comuni limitrofi).
-  url.searchParams.set("viewbox", "11.25,44.56,11.43,44.43");
+  // Limita la ricerca all'area coperta dalla mappa: Bologna e i comuni
+  // della provincia (fino a Cento, Vignola, Pianoro, Medicina, Molinella).
+  url.searchParams.set("viewbox", "10.9,44.8,11.75,44.3");
   url.searchParams.set("bounded", "1");
 
   const risposta = await fetch(url.toString(), {
@@ -781,7 +796,7 @@ Chiavi richieste:
   "title": "titolo breve e chiaro dell'annuncio",
   "description": "descrizione dell'annuncio ricavata dal messaggio",
   "address": "via e numero civico se scritti nel messaggio, altrimenti stringa vuota",
-  "zone": una tra "Barca", "Bertalia - Noce", "Beverara", "Birra - Bargellino - Lavino", "Bolognina", "Borgo Panigale", "Casteldebole - Pontelungo", "Cirenaica - Massarenti - Scandellara", "Corticella - Dozza", "Croce Del Biacco - Roveri", "Fossolo - Due Madonne", "Galvani", "Irnerio", "Lungo Savena", "Malpighi", "Marconi", "Murri", "Osservanza - Paderno", "Pontevecchio - Mazzini", "Saffi", "San Donato Nuovo", "San Donato Vecchio", "Santa Viola", "Saragozza - San Luca", "Via Toscana - S. Ruffillo - Monte Donato" oppure "",
+  "zone": una tra "Barca", "Bertalia - Noce", "Beverara", "Birra - Bargellino - Lavino", "Bolognina", "Borgo Panigale", "Casteldebole - Pontelungo", "Cirenaica - Massarenti - Scandellara", "Corticella - Dozza", "Croce Del Biacco - Roveri", "Fossolo - Due Madonne", "Galvani", "Irnerio", "Lungo Savena", "Malpighi", "Marconi", "Murri", "Osservanza - Paderno", "Pontevecchio - Mazzini", "Saffi", "San Donato Nuovo", "San Donato Vecchio", "Santa Viola", "Saragozza - San Luca", "Via Toscana - S. Ruffillo - Monte Donato", "San Pietro in Casale", "Cento", "San Giovanni in Persiceto", "Castelfranco Emilia", "Vignola", "Sasso Marconi", "Pianoro", "Castel San Pietro Terme", "Medicina", "Molinella" oppure "",
   "subzone": "zona o via più precisa citata nel messaggio, altrimenti stringa vuota",
   "monthlyPrice": numero intero in euro oppure 0,
   "expensesExcluded": true oppure false,
@@ -1321,7 +1336,7 @@ Ogni oggetto deve avere le chiavi:
   "roommateType": "offro" oppure "cerco" oppure "",
   "title": "solo tipo e zona scritti nella riga, senza aggiungere altro",
   "description": "solo il riassunto e i requisiti scritti nella riga, senza aggiungere informazioni",
-  "zone": una tra "Barca", "Bertalia - Noce", "Beverara", "Birra - Bargellino - Lavino", "Bolognina", "Borgo Panigale", "Casteldebole - Pontelungo", "Cirenaica - Massarenti - Scandellara", "Corticella - Dozza", "Croce Del Biacco - Roveri", "Fossolo - Due Madonne", "Galvani", "Irnerio", "Lungo Savena", "Malpighi", "Marconi", "Murri", "Osservanza - Paderno", "Pontevecchio - Mazzini", "Saffi", "San Donato Nuovo", "San Donato Vecchio", "Santa Viola", "Saragozza - San Luca", "Via Toscana - S. Ruffillo - Monte Donato" oppure "",
+  "zone": una tra "Barca", "Bertalia - Noce", "Beverara", "Birra - Bargellino - Lavino", "Bolognina", "Borgo Panigale", "Casteldebole - Pontelungo", "Cirenaica - Massarenti - Scandellara", "Corticella - Dozza", "Croce Del Biacco - Roveri", "Fossolo - Due Madonne", "Galvani", "Irnerio", "Lungo Savena", "Malpighi", "Marconi", "Murri", "Osservanza - Paderno", "Pontevecchio - Mazzini", "Saffi", "San Donato Nuovo", "San Donato Vecchio", "Santa Viola", "Saragozza - San Luca", "Via Toscana - S. Ruffillo - Monte Donato", "San Pietro in Casale", "Cento", "San Giovanni in Persiceto", "Castelfranco Emilia", "Vignola", "Sasso Marconi", "Pianoro", "Castel San Pietro Terme", "Medicina", "Molinella" oppure "",
   "subzone": "la Via scritta nella riga, altrimenti la zona",
   "monthlyPrice": numero intero o decimale in euro SOLO se il prezzo è scritto nella riga; 0 se manca o dice "non indicato",
   "expensesExcluded": true se la riga dice che le spese sono escluse, false se dice che sono incluse, "" se la riga non parla di spese,
@@ -2127,6 +2142,17 @@ const ZONE_RIGA = [
   ["Barca", ["zona barca", "barca"]],
   ["Borgo Panigale", ["borgo panigale"]],
   ["Birra - Bargellino - Lavino", ["bargellino", "lavino", "la birra", "birra"]],
+  // Comuni della provincia.
+  ["San Pietro in Casale", ["san pietro in casale"]],
+  ["San Giovanni in Persiceto", ["san giovanni in persiceto", "persiceto"]],
+  ["Castelfranco Emilia", ["castelfranco emilia", "castelfranco"]],
+  ["Castel San Pietro Terme", ["castel san pietro terme", "castel san pietro"]],
+  ["Sasso Marconi", ["sasso marconi"]],
+  ["Pianoro", ["pianoro"]],
+  ["Vignola", ["vignola"]],
+  ["Medicina", ["medicina"]],
+  ["Molinella", ["molinella"]],
+  ["Cento", ["cento"]],
   // Ripiego per indicazioni generiche come "centro" o "dentro le mura".
   ["Malpighi", ["centro", "dentro le mura"]],
 ];
@@ -3142,8 +3168,14 @@ export default {
     // Il browser manda la versione che ha gia: se coincide, risposta 304
     // senza rileggere gli annunci da Firestore.
     if (url.pathname === "/api/annunci" && request.method === "GET") {
-      const sessione = await verificaSessione(request, env);
-      if (sessione.errore) return sessione.errore;
+      // Chi non ha un account può vedere gli annunci attivi, ma senza
+      // contatti e link (campi tolti dalla risposta).
+      const intestazione = (request.headers.get("authorization") || "").trim();
+      const ospite = !intestazione;
+      if (!ospite) {
+        const sessione = await verificaSessione(request, env);
+        if (sessione.errore) return sessione.errore;
+      }
 
       try {
         const meta = await leggiMetaAnnunci(env);
@@ -3161,6 +3193,22 @@ export default {
         }
 
         const cache = await leggiAnnunciCache(env, meta);
+        if (ospite) {
+          const visibile = (a) => {
+            if (!a || a.status !== "active") return false;
+            const { ownerId, sourceUrl, sourceName, reportsCount, ...pubblico } =
+              a;
+            return pubblico;
+          };
+          return rispostaJson({
+            ok: true,
+            ospite: true,
+            versione: cache.versione,
+            aggiornatoAt: cache.aggiornatoAt,
+            properties: cache.properties.map(visibile).filter(Boolean),
+            roommateAds: cache.roommateAds.map(visibile).filter(Boolean),
+          });
+        }
         return rispostaJson({
           ok: true,
           versione: cache.versione,
@@ -3219,7 +3267,7 @@ export default {
         const posizione = await posizioneCivico(env, indirizzo);
         if (!posizione) {
           return rispostaJson(
-            { ok: false, error: "Via non trovata a Bologna." },
+            { ok: false, error: "Via non trovata nell'area di Bologna." },
             404
           );
         }
@@ -3254,7 +3302,7 @@ export default {
         const geocode = await geocodifica(address, zone);
         if (!geocode) {
           return rispostaJson(
-            { ok: false, error: "Indirizzo non trovato a Bologna." },
+            { ok: false, error: "Indirizzo non trovato nell'area di Bologna." },
             404
           );
         }

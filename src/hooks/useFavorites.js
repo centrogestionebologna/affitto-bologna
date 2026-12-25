@@ -16,13 +16,17 @@ import { creaNotifica, nomeCorrente } from "../services/annunci";
 export default function useFavorites() {
   const [favDocs, setFavDocs] = useState([]);
   const [favIds, setFavIds] = useState(new Set());
-  const [caricamento, setCaricamento] = useState(true);
+  const [caricamento, setCaricamento] = useState(() => Boolean(auth.currentUser));
   const [errore, setErrore] = useState("");
 
   useEffect(() => {
+    const utente = auth.currentUser;
+
+    if (!utente) return undefined;
+
     const q = query(
       collection(db, "favorites"),
-      where("userId", "==", auth.currentUser.uid)
+      where("userId", "==", utente.uid)
     );
 
     const annulla = onSnapshot(
@@ -47,6 +51,7 @@ export default function useFavorites() {
   const toggle = useCallback(
     async (annuncio, tipo) => {
       const utente = auth.currentUser;
+      if (!utente) return;
       const ref = doc(db, "favorites", `${utente.uid}_${annuncio.id}`);
 
       if (favIds.has(annuncio.id)) {

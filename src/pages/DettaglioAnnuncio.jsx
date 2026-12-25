@@ -11,6 +11,7 @@ import Suggerimenti from "../components/Suggerimenti";
 import Recensioni, { ValutazioneSintetica } from "../components/Recensioni";
 import MappaAnnunci from "../components/MappaAnnunci";
 import useFavorites from "../hooks/useFavorites";
+import { caricaAnnunci } from "../services/annunciCache";
 import { PROPERTIES } from "../utils/helpers";
 import { tornaIndietro } from "../utils/navigazione";
 
@@ -30,33 +31,47 @@ function DettaglioAnnuncio({ tipo = PROPERTIES }) {
 
   useEffect(() => {
     let attivo = true;
+    const utente = auth.currentUser;
 
     const carica = async () => {
       try {
-        const snap = await getDoc(doc(db, tipo, id));
+        // L'annuncio arriva dalla cache del Worker: nessuna lettura Firestore
+        // per gli ospiti e una sola lettura singola solo come ripiego.
+        const cache = await caricaAnnunci();
+        const lista = tipo === PROPERTIES ? cache.properties : cache.roommateAds;
+        let dati = lista.find((a) => a.id === id) || null;
+
+        if (!dati && utente) {
+          const snap = await getDoc(doc(db, tipo, id));
+          if (snap.exists()) dati = { id: snap.id, ...snap.data() };
+        }
 
         if (!attivo) return;
 
         setErrore("");
 
-        if (!snap.exists()) {
+        if (!dati) {
           setAnnuncio(null);
           return;
         }
 
-        const dati = { id: snap.id, ...snap.data() };
         setAnnuncio(dati);
 
-        try {
-          const [proprietario, richiesta] = await Promise.all([
-            dati.ownerId ? getDoc(doc(db, "users", dati.ownerId)) : Promise.resolve(null),
-            getDoc(doc(db, "contactRequests", `${auth.currentUser.uid}_${dati.id}`)),
-          ]);
-          if (!attivo) return;
-          setSegnalazioni(proprietario?.data()?.reportsCount || 0);
-          setApprovata(richiesta.exists() && richiesta.data().status === "approved");
-        } catch (error) {
-          console.error(error);
+        if (utente) {
+          try {
+            const [proprietario, richiesta] = await Promise.all([
+              dati.ownerId ? getDoc(doc(db, "users", dati.ownerId)) : Promise.resolve(null),
+              getDoc(doc(db, "contactRequests", `${utente.uid}_${dati.id}`)),
+            ]);
+            if (!attivo) return;
+            setSegnalazioni(proprietario?.data()?.reportsCount || 0);
+            setApprovata(richiesta.exists() && richiesta.data().status === "approved");
+          } catch (error) {
+            console.error(error);
+          }
+        } else {
+          setSegnalazioni(0);
+          setApprovata(false);
         }
       } catch (error) {
         console.error(error);
@@ -101,9 +116,10 @@ function DettaglioAnnuncio({ tipo = PROPERTIES }) {
     );
   }
 
+  const utente = auth.currentUser;
   const esterno = Boolean(annuncio.sourceUrl);
   const ospite = annuncio.guest === true || !annuncio.ownerId;
-  const mio = !ospite && !esterno && annuncio.ownerId === auth.currentUser.uid;
+  const mio = Boolean(utente) && !ospite && !esterno && annuncio.ownerId === utente.uid;
   const haFoto = annuncio.photos?.length > 0;
 
   return (
@@ -125,7 +141,7 @@ function DettaglioAnnuncio({ tipo = PROPERTIES }) {
 
           <ListingInfo a={annuncio} tipo={tipo} />
 
-          {!ospite && !esterno && (
+          {utente && !ospite && !esterno && (
             <div className="scheda proprietario">
               <h3>Affidabilità di chi pubblica</h3>
               <p>
@@ -156,7 +172,7 @@ function DettaglioAnnuncio({ tipo = PROPERTIES }) {
 
       <MappaAnnunci annunci={[annuncio]} tipo={tipo} singolo />
 
-      {!ospite && !esterno && (
+      {utente && !ospite && !esterno && (
         <Recensioni userId={annuncio.ownerId} puoiRecensire={approvata} />
       )}
 

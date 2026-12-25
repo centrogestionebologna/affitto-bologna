@@ -33,7 +33,7 @@ function Suggerimenti({ referenti = [], catalogo, esclusi = [] }) {
   const lista = catalogo || caricati;
   if (!referenti.length || !lista.length) return null;
 
-  const uid = auth.currentUser.uid;
+  const uid = auth.currentUser?.uid || "";
 
   const suggeriti = lista
     .filter(

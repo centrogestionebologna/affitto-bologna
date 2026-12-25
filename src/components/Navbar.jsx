@@ -23,6 +23,14 @@ const VOCI = [
   { to: "/profilo", icona: "👤", label: "Profilo" },
 ];
 
+// Menu ridotto per chi non ha un account.
+const VOCI_OSPITE = [
+  { to: "/chat", icona: "💬", label: "Chat" },
+  { to: "/casa", icona: "🏠", label: "Casa" },
+  { to: "/coinquilini", icona: "👥", label: "Coinquilini" },
+  { to: "/", icona: "🔑", label: "Accedi" },
+];
+
 function useNotificheNonLette() {
   const [nonLette, setNonLette] = useState(0);
 
@@ -55,10 +63,13 @@ export function MenuNavigazione({ className = "" }) {
   const nonLette = useNotificheNonLette();
   const [aperto, setAperto] = useState(false);
   const contenitoreRef = useRef(null);
+  const utente = auth.currentUser;
 
-  const voci = isAdmin
-    ? [...VOCI, { to: "/admin", icona: "🛡", label: "Admin" }]
-    : VOCI;
+  const voci = !utente
+    ? VOCI_OSPITE
+    : isAdmin
+      ? [...VOCI, { to: "/admin", icona: "🛡", label: "Admin" }]
+      : VOCI;
 
   useEffect(() => {
     if (!aperto) return undefined;
@@ -90,7 +101,9 @@ export function MenuNavigazione({ className = "" }) {
   return (
     <div
       ref={contenitoreRef}
-      className={`menu-navigazione ${className}`.trim()}
+      className={`menu-navigazione ${utente ? "" : "menu-navigazione--ospite"} ${className}`
+        .replace(/\s+/g, " ")
+        .trim()}
     >
       {aperto && (
         <nav

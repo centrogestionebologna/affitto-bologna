@@ -29,6 +29,17 @@ export const ZONE_MAPPA = [
   { nome: "Santa Viola", centro: [44.5086, 11.3013], colore: "#be123c" },
   { nome: "Saragozza - San Luca", centro: [44.473, 11.3045], colore: "#6d28d9" },
   { nome: "Via Toscana - S. Ruffillo - Monte Donato", centro: [44.4604, 11.3611], colore: "#3f6212" },
+  // Comuni della provincia coperti dalla mappa.
+  { nome: "San Pietro in Casale", centro: [44.7167, 11.4000], colore: "#0e7490", comune: true },
+  { nome: "Cento", centro: [44.7270, 11.2870], colore: "#b45309", comune: true },
+  { nome: "San Giovanni in Persiceto", centro: [44.6380, 11.1850], colore: "#7e22ce", comune: true },
+  { nome: "Castelfranco Emilia", centro: [44.5950, 11.0520], colore: "#15803d", comune: true },
+  { nome: "Vignola", centro: [44.4810, 11.0050], colore: "#be123c", comune: true },
+  { nome: "Sasso Marconi", centro: [44.4000, 11.2470], colore: "#1d4ed8", comune: true },
+  { nome: "Pianoro", centro: [44.3830, 11.3330], colore: "#a16207", comune: true },
+  { nome: "Castel San Pietro Terme", centro: [44.4000, 11.5850], colore: "#0f766e", comune: true },
+  { nome: "Medicina", centro: [44.4780, 11.6380], colore: "#c2410c", comune: true },
+  { nome: "Molinella", centro: [44.6170, 11.6670], colore: "#4d7c0f", comune: true },
 ];
 
 export const ZONE = ZONE_MAPPA.map((z) => z.nome);
@@ -271,14 +282,12 @@ export function riepilogoChat(a, tipo) {
       : "Cerco casa"
     : tipologia;
 
-  const soloGenere =
-    a.genderPreference === "Solo ragazze" ||
-    a.genderPreference === "Solo ragazzi";
-  const genereEmoji =
-    sessoGenere(a.genderPreference) === "femmina" ? "🩷" : "🩵";
-  const rigaTipologia = soloGenere
-    ? `${cosa} ${genereEmoji} ${a.genderPreference}`
-    : cosa;
+  const preferenza = String(a.genderPreference || "").trim();
+  const soloGenere = /^solo\b/i.test(preferenza);
+  const sesso = sessoGenere(preferenza);
+  const genereEmoji = sesso === "femmina" ? "🩷" : sesso === "maschio" ? "🩵" : "";
+  const rigaTipologia =
+    soloGenere && genereEmoji ? `${cosa} ${genereEmoji} ${preferenza}` : cosa;
 
   const datiVia = viaAnnuncio(a);
   const rigaZona = [a.zone || a.subzone, datiVia.via].filter(Boolean).join(" • ");
@@ -298,6 +307,49 @@ export function riepilogoChat(a, tipo) {
   return [`🏠 ${rigaTipologia}`, `📍 ${rigaZona || "Zona non indicata"}`, `💶 ${rigaPrezzo}`]
     .filter(Boolean)
     .join("\n");
+}
+
+// Testo da mostrare nei messaggi della chat che annunciano un annuncio.
+// Per i messaggi automatici vecchi (testo semplice) prova a usare i dati
+// dell'annuncio nella cache e, in mancanza, riordina il testo con le emoji.
+export function testoAnnuncioChat(messaggio, catalogo = []) {
+  const tipo =
+    messaggio?.listingType === ROOMMATES ? ROOMMATES : PROPERTIES;
+
+  if (messaggio?.listingId) {
+    const annuncio = catalogo.find((a) => a.id === messaggio.listingId);
+    if (annuncio) return riepilogoChat(annuncio, tipo);
+  }
+
+  const testo = String(messaggio?.text || "").trim();
+  if (!testo) return "🏠 Annuncio";
+  if (testo.includes("\n")) return testo;
+
+  const pezzi = testo
+    .split(/\s+—\s+/)
+    .map((p) => p.trim())
+    .filter(Boolean);
+  if (pezzi.length >= 2) {
+    const prezzo = pezzi.find((p) => /€/.test(p)) || pezzi[1];
+    const posizione = pezzi.find((p, i) => i > 0 && !/€/.test(p)) || "";
+    const prima = pezzi[0].replace(/\s+[–—-]\s+.*$/, "");
+    return [
+      `🏠 ${prima}`,
+      `📍 ${posizione || "Zona non indicata"}`,
+      `💶 ${prezzo}`,
+    ].join("\n");
+  }
+
+  return `🏠 ${testo}`;
+}
+
+export function messaggioAnnuncio(messaggio) {
+  return (
+    messaggio?.type === "listing" ||
+    (Boolean(messaggio?.listingId) &&
+      (messaggio?.listingType === PROPERTIES ||
+        messaggio?.listingType === ROOMMATES))
+  );
 }
 
 // Restituisce "Nome C." partendo da nome e cognome separati.

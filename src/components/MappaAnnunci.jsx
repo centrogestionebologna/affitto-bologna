@@ -24,10 +24,10 @@ const LIMITI_ZONE = {
 };
 const LARGHEZZA_SVG = 2400;
 
-const LIMITI_MAPPA = L.latLngBounds(
-  [LIMITI_ZONE.sw[0], LIMITI_ZONE.sw[1]],
-  [LIMITI_ZONE.ne[0], LIMITI_ZONE.ne[1]]
-);
+// Riquadro della mappa pubblica: copre Bologna e i comuni della provincia
+// fino a Cento, San Pietro in Casale, Molinella, Medicina, Castel San Pietro
+// Terme, Pianoro, Sasso Marconi, Vignola, Castelfranco Emilia e Persiceto.
+const LIMITI_MAPPA = L.latLngBounds([44.33, 10.95], [44.78, 11.73]);
 
 const ZONA_PER_NOME = Object.fromEntries(
   ZONE_MAPPA.map((z) => [z.nome, z])
@@ -118,6 +118,45 @@ const LIMITI_IMMAGINE_ZONE = L.latLngBounds(
   [LIMITI_ZONE.ne[0], LIMITI_ZONE.ne[1]]
 );
 
+const normalizzaTestoMappa = (valore) =>
+  String(valore || "")
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
+
+// Comuni della provincia aggiunti alla mappa (non hanno il poligono di
+// quartiere: usano il centro del comune come punto di riferimento).
+function comuneAnnuncio(annuncio) {
+  const zona = zonaUfficiale(annuncio.zone);
+  if (ZONA_PER_NOME[zona]?.comune) return zona;
+
+  const testo = normalizzaTestoMappa(
+    `${annuncio.zone || ""} ${annuncio.subzone || ""} ${annuncio.title || ""}`
+  );
+  for (const z of ZONE_MAPPA) {
+    if (z.comune && testo.includes(normalizzaTestoMappa(z.nome))) {
+      return z.nome;
+    }
+  }
+  return "";
+}
+
+// Indirizzo da cercare con Nominatim: per i comuni della provincia aggiunge
+// il nome del comune, così vie omonime non finiscono dentro Bologna.
+function chiaveIndirizzo(annuncio, datiVia) {
+  if (!datiVia?.indirizzo) return "";
+  const comune = comuneAnnuncio(annuncio);
+  if (
+    comune &&
+    !normalizzaTestoMappa(datiVia.indirizzo).includes(normalizzaTestoMappa(comune))
+  ) {
+    return `${datiVia.indirizzo}, ${comune}`;
+  }
+  return datiVia.indirizzo;
+}
+
 const ZONE_VECCHIE = {
   "Centro storico": "Malpighi",
   "Città Universitaria": "Irnerio",
@@ -148,13 +187,16 @@ function calcolaPosizioni(annunci, posizioniCiviche = {}) {
     let tipo = "";
     let via = datiVia.via || "";
 
-    if (datiVia.indirizzo && posizioniCiviche[datiVia.indirizzo]) {
-      const pos = posizioniCiviche[datiVia.indirizzo];
+    const comune = comuneAnnuncio(annuncio);
+    const indirizzo = chiaveIndirizzo(annuncio, datiVia);
+
+    if (indirizzo && posizioniCiviche[indirizzo]) {
+      const pos = posizioniCiviche[indirizzo];
       lat = pos.lat;
       lng = pos.lng;
       tipo = "civico";
     }
-    if (lat === null && datiVia.via) {
+    if (lat === null && datiVia.via && !comune) {
       const punto = posizioneVia(datiVia.via);
       if (punto) {
         lat = punto.lat;
@@ -164,7 +206,7 @@ function calcolaPosizioni(annunci, posizioniCiviche = {}) {
     }
     if (lat === null) {
       via = "";
-      const zona = zonaUfficiale(annuncio.zone);
+      const zona = zonaUfficiale(annuncio.zone) || comune;
       const centro = ZONA_PER_NOME[zona]?.centro;
       if (centro) {
         lat = centro[0];
@@ -175,7 +217,11 @@ function calcolaPosizioni(annunci, posizioniCiviche = {}) {
     if (lat === null) return { annuncio, posizione: null };
 
     const zonaPoligono = zonaDaPunto(lat, lng);
-    const zona = zonaPoligono?.nome || zonaUfficiale(annuncio.zone) || "";
+    const zona =
+      zonaPoligono?.nome ||
+      zonaUfficiale(annuncio.zone) ||
+      comune ||
+      "";
     return {
       annuncio,
       posizione: { lat, lng, tipo, via, zona },
@@ -218,8 +264,8 @@ function MappaAnnunci({ annunci = [], tipo, singolo = false }) {
   const indirizziCivici = useMemo(() => {
     const indirizzi = new Set();
     annunci.forEach((a) => {
-      const dati = viaAnnuncio(a);
-      if (dati.indirizzo) indirizzi.add(dati.indirizzo);
+      const chiave = chiaveIndirizzo(a, viaAnnuncio(a));
+      if (chiave) indirizzi.add(chiave);
     });
     return [...indirizzi];
   }, [annunci]);

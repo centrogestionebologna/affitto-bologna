@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
+import { useNavigate } from "react-router-dom";
 import { doc, getDoc } from "firebase/firestore";
 
 import { auth, db } from "../firebase";
@@ -247,11 +248,33 @@ function SegnalaModal({ annuncio, tipo, chiudi }) {
 }
 
 function AzioniAnnuncio({ annuncio, tipo, salvato, onToggleSalva }) {
+  const navigate = useNavigate();
   const [segnalaAperto, setSegnalaAperto] = useState(false);
+  const utente = auth.currentUser;
+
+  // Gli ospiti vedono l'annuncio, ma contatti, link e preferiti sono
+  // riservati a chi ha un account.
+  if (!utente) {
+    return (
+      <div className="azioni-ospite">
+        <button
+          type="button"
+          className="btn btn--primario"
+          onClick={() => navigate("/", { state: { motivo: "contatto" } })}
+        >
+          🔐 Accedi per contattare
+        </button>
+        <p className="tenue">
+          Contatti e link sono visibili solo agli utenti registrati.
+        </p>
+      </div>
+    );
+  }
+
   const esterno = Boolean(annuncio.sourceUrl);
   const ospite = !esterno && (annuncio.guest === true || !annuncio.ownerId);
 
-  if (!esterno && !ospite && annuncio.ownerId === auth.currentUser.uid) return null;
+  if (!esterno && !ospite && annuncio.ownerId === utente.uid) return null;
 
   return (
     <>

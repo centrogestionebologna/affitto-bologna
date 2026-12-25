@@ -105,12 +105,11 @@ export async function pubblicaInChat(annuncio, tipo, evento) {
       return;
     }
 
+    // Messaggio del sistema: in chat non compare il nome di chi pubblica.
     await addDoc(collection(db, "chatMessages"), {
       type: "listing",
       event: evento,
-      text:
-        riepilogoChat(annuncio, tipo) +
-        (annuncio.contactInApp ? " • 💬 Contattami in app" : ""),
+      text: riepilogoChat(annuncio, tipo),
       listingId: annuncio.id,
       listingType: tipo,
       listingTitle: annuncio.title || "",
