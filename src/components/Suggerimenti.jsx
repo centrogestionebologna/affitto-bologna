@@ -1,16 +1,12 @@
 import { useEffect, useState } from "react";
-import { collection, getDocs, query, where } from "firebase/firestore";
 
-import { auth, db } from "../firebase";
+import { auth } from "../firebase";
+import { caricaAnnunci } from "../services/annunciCache";
 import ListingCard from "./ListingCard";
-import {
-  PROPERTIES,
-  punteggioSuggerimento,
-  secondi,
-} from "../utils/helpers";
+import { PROPERTIES, punteggioSuggerimento, secondi } from "../utils/helpers";
 
 // referenti: annunci (o criteri) su cui basare i suggerimenti
-// catalogo: annunci già caricati dalla pagina; se assente li carica da Firestore
+// catalogo: annunci già caricati dalla pagina; se assente li prende dalla cache
 // esclusi: id da non mostrare
 function Suggerimenti({ referenti = [], catalogo, esclusi = [] }) {
   const [caricati, setCaricati] = useState([]);
@@ -19,11 +15,13 @@ function Suggerimenti({ referenti = [], catalogo, esclusi = [] }) {
     if (catalogo) return;
     let attivo = true;
 
-    getDocs(
-      query(collection(db, PROPERTIES), where("status", "==", "active"))
-    )
-      .then((snap) => {
-        if (attivo) setCaricati(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
+    caricaAnnunci()
+      .then((dati) => {
+        if (attivo) {
+          setCaricati(
+            dati.properties.filter((a) => a.status === "active")
+          );
+        }
       })
       .catch((error) => console.error(error));
 

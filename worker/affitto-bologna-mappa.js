@@ -78,7 +78,7 @@ const DURATE = [
 const CORS = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-  "Access-Control-Allow-Headers": "Content-Type, Authorization",
+  "Access-Control-Allow-Headers": "Content-Type, Authorization, If-None-Match",
   "Access-Control-Max-Age": "86400",
 };
 
@@ -157,6 +157,44 @@ async function verificaUtente(request, env) {
   }
 
   return { uid, profilo };
+}
+
+// Verifica solo che il token Firebase sia valido: nessuna lettura Firestore.
+async function verificaSessione(request, env) {
+  const header = request.headers.get("authorization") || "";
+  const idToken = header.startsWith("Bearer ") ? header.slice(7).trim() : "";
+
+  if (!idToken) {
+    return { errore: rispostaJson({ ok: false, error: "Accesso richiesto." }, 401) };
+  }
+
+  try {
+    const apiKey = env.FIREBASE_API_KEY || FIREBASE_API_KEY;
+    const lookup = await fetch(
+      `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${apiKey}`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ idToken }),
+      }
+    );
+
+    if (!lookup.ok) {
+      return { errore: rispostaJson({ ok: false, error: "Sessione non valida." }, 401) };
+    }
+
+    const dati = await lookup.json();
+    const uid = dati.users?.[0]?.localId || "";
+    if (!uid) {
+      return { errore: rispostaJson({ ok: false, error: "Sessione non valida." }, 401) };
+    }
+
+    return { uid };
+  } catch {
+    return {
+      errore: rispostaJson({ ok: false, error: "Sessione non verificabile." }, 401),
+    };
+  }
 }
 
 async function verificaAdmin(request, env) {
@@ -328,8 +366,26 @@ async function sincronizzaEliminazioneAnnuncio(
 }
 
 // Controlla i messaggi della chat che puntano a un annuncio non più esistente.
+// Gli annunci si leggono una sola volta dalla cache del Worker, non uno per messaggio.
 async function sincronizzaChatOrfani(env) {
-  const messaggi = await fsQuery(env, "chatMessages", [], 1000);
+  let messaggi = [];
+  try {
+    messaggi = await fsQuery(
+      env,
+      "chatMessages",
+      [["listingId", "", "NOT_EQUAL"]],
+      1000
+    );
+  } catch (errore) {
+    console.warn("Filtro messaggi collegati non riuscito:", errore.message);
+    messaggi = await fsQuery(env, "chatMessages", [], 1000);
+  }
+
+  const cache = await leggiAnnunciCache(env);
+  const esistenti = new Set([
+    ...cache.properties.map((doc) => `${COLLEZIONE_PROPERTIES}/${doc.id}`),
+    ...cache.roommateAds.map((doc) => `${COLLEZIONE_ROOMMATES}/${doc.id}`),
+  ]);
   const visti = new Set();
   let aggiornati = 0;
 
@@ -346,15 +402,19 @@ async function sincronizzaChatOrfani(env) {
     if (visti.has(chiave)) continue;
     visti.add(chiave);
 
-    const esistente = await fsLeggiDocumento(env, chiave);
-    if (!esistente) {
-      aggiornati += await sincronizzaEliminazioneAnnuncio(
-        env,
-        messaggio.listingId,
-        tipo,
-        "sistema"
-      );
-    }
+    if (esistenti.has(chiave)) continue;
+
+    // La cache potrebbe essere vecchia: controlla il singolo documento prima
+    // di dichiarare orfano il messaggio.
+    const ancoraPresente = await fsLeggiDocumento(env, chiave);
+    if (ancoraPresente) continue;
+
+    aggiornati += await sincronizzaEliminazioneAnnuncio(
+      env,
+      messaggio.listingId,
+      tipo,
+      "sistema"
+    );
   }
 
   return aggiornati;
@@ -563,6 +623,7 @@ async function pubblicaAnnuncioDaChat(env, messageId, senderId, guest) {
   }
 
   await fsCommit(env, writes);
+  await invalidaCacheAnnunci(env, "chat");
   return {
     pubblicato: true,
     listingId,
@@ -1399,11 +1460,11 @@ async function fsQuery(env, collectionId, filtri = [], massimo = 500) {
     structuredQuery.where = {
       compositeFilter: {
         op: "AND",
-        filters: filtri.map(([campo, valore]) => ({
+        filters: filtri.map(([campo, valore, operatore = "EQUAL"]) => ({
           fieldFilter: {
             field: { fieldPath: campo },
-            op: "EQUAL",
-            value: { stringValue: valore },
+            op: operatore,
+            value: toValue(valore),
           },
         })),
       },
@@ -1485,6 +1546,294 @@ async function fsLeggiDocumento(env, path) {
 
   const documento = await risposta.json();
   return fromFields(documento.fields || {});
+}
+
+// Legge tutti i documenti di una collezione in blocchi (nessun tetto a 500).
+async function fsQueryTutti(env, collectionId, filtri = [], dimensioneBlocco = 300) {
+  const tutti = [];
+  let scostamento = 0;
+
+  for (;;) {
+    const token = await tokenFirestore(env);
+    const structuredQuery = {
+      from: [{ collectionId }],
+      limit: dimensioneBlocco,
+      offset: scostamento,
+    };
+
+    if (filtri.length > 0) {
+      structuredQuery.where = {
+        compositeFilter: {
+          op: "AND",
+          filters: filtri.map(([campo, valore, operatore = "EQUAL"]) => ({
+            fieldFilter: {
+              field: { fieldPath: campo },
+              op: operatore,
+              value: toValue(valore),
+            },
+          })),
+        },
+      };
+    }
+
+    const risposta = await fetch(`${FIRESTORE_BASE}:runQuery`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${token}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ structuredQuery }),
+    });
+
+    if (!risposta.ok) {
+      throw new Error(`Firestore runQuery ha risposto ${risposta.status}.`);
+    }
+
+    const righe = await risposta.json();
+    const trovati = (Array.isArray(righe) ? righe : [])
+      .filter((riga) => riga.document)
+      .map((riga) => ({
+        id: riga.document.name.split("/").pop(),
+        ...fromFields(riga.document.fields || {}),
+      }));
+
+    tutti.push(...trovati);
+    if (trovati.length < dimensioneBlocco) break;
+    scostamento += dimensioneBlocco;
+  }
+
+  return tutti;
+}
+
+// ---------------------------------------------------------------------------
+// Cache degli annunci
+// ---------------------------------------------------------------------------
+// Gli annunci restano nella cache del Worker a lungo. La versione della
+// cache cambia solo quando un annuncio viene creato, modificato o eliminato:
+// finche la versione non cambia, liste e mappa non rileggono Firestore.
+// Con il binding KV ANNUNCI_KV la cache sta in Cloudflare KV; senza binding
+// usa due documenti Firestore privati (meta + parti dei dati).
+const CACHE_ANNUNCI_META = "cacheAnnunci/meta";
+const CACHE_ANNUNCI_DATO = "cacheAnnunci/dato";
+const CACHE_ANNUNCI_KV_META = "annunci:meta";
+const CACHE_ANNUNCI_KV_DATI = "annunci:dati";
+const CACHE_ANNUNCI_TTL_SECONDI = 60 * 60 * 24 * 60; // 60 giorni
+const CACHE_ANNUNCI_DIM_PARTE = 400000; // caratteri per parte (limite Firestore 1 MiB)
+
+function usaKvAnnunci(env) {
+  const kv = env?.ANNUNCI_KV;
+  return Boolean(
+    kv && typeof kv.get === "function" && typeof kv.put === "function"
+  );
+}
+
+async function leggiMetaAnnunci(env) {
+  if (usaKvAnnunci(env)) {
+    try {
+      const meta = await env.ANNUNCI_KV.get(CACHE_ANNUNCI_KV_META, "json");
+      return meta && typeof meta === "object" ? meta : null;
+    } catch (errore) {
+      console.warn("Cache annunci KV non leggibile:", errore.message);
+      return null;
+    }
+  }
+
+  try {
+    const meta = await fsLeggiDocumento(env, CACHE_ANNUNCI_META);
+    return meta && typeof meta === "object" ? meta : null;
+  } catch (errore) {
+    console.warn("Cache annunci non leggibile:", errore.message);
+    return null;
+  }
+}
+
+async function leggiDatiAnnunci(env, meta) {
+  const versione = String(meta?.versione || "0");
+
+  if (usaKvAnnunci(env)) {
+    try {
+      const dati = await env.ANNUNCI_KV.get(CACHE_ANNUNCI_KV_DATI, "json");
+      if (!dati || String(dati.versione) !== versione) return null;
+      return {
+        properties: Array.isArray(dati.properties) ? dati.properties : [],
+        roommateAds: Array.isArray(dati.roommateAds) ? dati.roommateAds : [],
+      };
+    } catch (errore) {
+      console.warn("Dati annunci KV non leggibili:", errore.message);
+      return null;
+    }
+  }
+
+  const parti = Math.max(0, Number(meta?.parti) || 0);
+  if (parti === 0) return null;
+
+  try {
+    const documenti = await Promise.all(
+      Array.from({ length: parti }, (_, i) =>
+        fsLeggiDocumento(env, `${CACHE_ANNUNCI_DATO}_${i}`)
+      )
+    );
+    const testi = [];
+    for (const parte of documenti) {
+      if (
+        !parte ||
+        String(parte.versione) !== versione ||
+        typeof parte.testo !== "string"
+      ) {
+        return null;
+      }
+      testi.push(parte.testo);
+    }
+    const dati = JSON.parse(testi.join(""));
+    if (!dati || typeof dati !== "object") return null;
+    return {
+      properties: Array.isArray(dati.properties) ? dati.properties : [],
+      roommateAds: Array.isArray(dati.roommateAds) ? dati.roommateAds : [],
+    };
+  } catch (errore) {
+    console.warn("Dati annunci non leggibili:", errore.message);
+    return null;
+  }
+}
+
+async function salvaDatiAnnunci(
+  env,
+  versione,
+  aggiornatoAt,
+  properties,
+  roommateAds,
+  metaPrecedente
+) {
+  const pacchetto = { versione, aggiornatoAt, properties, roommateAds };
+
+  if (usaKvAnnunci(env)) {
+    await env.ANNUNCI_KV.put(CACHE_ANNUNCI_KV_DATI, JSON.stringify(pacchetto), {
+      expirationTtl: CACHE_ANNUNCI_TTL_SECONDI,
+    });
+    await env.ANNUNCI_KV.put(
+      CACHE_ANNUNCI_KV_META,
+      JSON.stringify({ versione, aggiornatoAt }),
+      { expirationTtl: CACHE_ANNUNCI_TTL_SECONDI }
+    );
+    return;
+  }
+
+  const testo = JSON.stringify(pacchetto);
+  const parti = [];
+  for (let i = 0; i < testo.length; i += CACHE_ANNUNCI_DIM_PARTE) {
+    parti.push(testo.slice(i, i + CACHE_ANNUNCI_DIM_PARTE));
+  }
+  if (parti.length === 0) parti.push("");
+
+  for (let i = 0; i < parti.length; i += 1) {
+    await fsSalvaDocumento(env, `${CACHE_ANNUNCI_DATO}_${i}`, {
+      versione,
+      indice: i,
+      testo: parti[i],
+      aggiornatoAt,
+    });
+  }
+
+  await fsSalvaDocumento(env, CACHE_ANNUNCI_META, {
+    versione,
+    aggiornatoAt,
+    parti: parti.length,
+  });
+
+  const partiVecchie = Math.max(0, Number(metaPrecedente?.parti) || 0);
+  if (partiVecchie > parti.length) {
+    const eliminazioni = [];
+    for (let i = parti.length; i < partiVecchie; i += 1) {
+      eliminazioni.push({
+        delete: nomeDocumento(env, `${CACHE_ANNUNCI_DATO}_${i}`),
+      });
+    }
+    try {
+      await fsCommit(env, eliminazioni);
+    } catch (errore) {
+      console.warn("Parti vecchie della cache non rimosse:", errore.message);
+    }
+  }
+}
+
+// Versione e annunci dalla cache. Se manca o e di un'altra versione,
+// rilegge TUTTI gli annunci da Firestore una sola volta e li rimette in cache.
+async function leggiAnnunciCache(env, metaIniziale) {
+  const meta =
+    metaIniziale === undefined ? await leggiMetaAnnunci(env) : metaIniziale;
+  const versione = String(meta?.versione || "0");
+  const dati = await leggiDatiAnnunci(env, meta);
+
+  if (dati) {
+    return {
+      versione,
+      aggiornatoAt: meta?.aggiornatoAt || "",
+      properties: dati.properties,
+      roommateAds: dati.roommateAds,
+    };
+  }
+
+  const [properties, roommateAds] = await Promise.all([
+    fsQueryTutti(env, COLLEZIONE_PROPERTIES),
+    fsQueryTutti(env, COLLEZIONE_ROOMMATES),
+  ]);
+  const aggiornatoAt = new Date().toISOString();
+
+  try {
+    await salvaDatiAnnunci(
+      env,
+      versione,
+      aggiornatoAt,
+      properties,
+      roommateAds,
+      meta
+    );
+  } catch (errore) {
+    console.warn("Cache annunci non salvata:", errore.message);
+  }
+
+  return { versione, aggiornatoAt, properties, roommateAds };
+}
+
+// Segna la cache come da ricaricare: una sola scrittura per modifica
+// (o una sola per tutto il blocco dell'import Excel).
+async function invalidaCacheAnnunci(env, motivo = "") {
+  const versione = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  const aggiornatoAt = new Date().toISOString();
+
+  if (usaKvAnnunci(env)) {
+    try {
+      await env.ANNUNCI_KV.put(
+        CACHE_ANNUNCI_KV_META,
+        JSON.stringify({ versione, aggiornatoAt, motivo: String(motivo).slice(0, 80) }),
+        { expirationTtl: CACHE_ANNUNCI_TTL_SECONDI }
+      );
+      return versione;
+    } catch (errore) {
+      console.warn("Invalidamento cache KV non riuscito:", errore.message);
+    }
+  }
+
+  let parti = 0;
+  try {
+    const meta = await leggiMetaAnnunci(env);
+    parti = Math.max(0, Number(meta?.parti) || 0);
+  } catch {
+    parti = 0;
+  }
+
+  try {
+    await fsSalvaDocumento(env, CACHE_ANNUNCI_META, {
+      versione,
+      aggiornatoAt,
+      motivo: String(motivo).slice(0, 80),
+      parti,
+    });
+  } catch (errore) {
+    console.warn("Invalidamento cache annunci non riuscito:", errore.message);
+  }
+
+  return versione;
 }
 
 // ---------------------------------------------------------------------------
@@ -2425,10 +2774,16 @@ async function eseguiImportExcel(env, trigger) {
       throw new Error("Il foglio Excel non contiene annunci.");
     }
 
+    // Gli annunci esistenti si leggono una sola volta dalla cache del Worker
+    // (non piu in blocco da Firestore a ogni controllo del foglio).
+    const cacheAnnunci = await leggiAnnunciCache(env);
     const esistenti = new Map();
     const linkEsistenti = new Map();
     for (const collezione of [COLLEZIONE_PROPERTIES, COLLEZIONE_ROOMMATES]) {
-      const documenti = await fsQuery(env, collezione, [], 500);
+      const documenti =
+        collezione === COLLEZIONE_PROPERTIES
+          ? cacheAnnunci.properties
+          : cacheAnnunci.roommateAds;
       documenti.forEach((doc) => {
         const voce = { ...doc, _tipo: collezione };
         if (doc.source === "excel" && doc.excelKey) {
@@ -2686,6 +3041,11 @@ async function eseguiImportExcel(env, trigger) {
 
     await fsCommit(env, writes);
 
+    // Una sola invalidazione per tutto il blocco dell'import, non una per riga.
+    if (writes.length > 0) {
+      await invalidaCacheAnnunci(env, "excel");
+    }
+
     stato.creati = creati;
     stato.aggiornati = aggiornati;
     stato.invariati = invariati;
@@ -2733,12 +3093,14 @@ export default {
     // Il cron gira due volte (ora solare e legale): esegue solo alle 7 ora italiana.
     if (!prova && oraRoma !== 7) return;
 
-    await eseguiImportExcel(env, prova ? "prova" : "cron");
+    // Prima la pulizia dei messaggi orfani (usa la cache senza invalidarla),
+    // poi l'import Excel che invalida la cache una sola volta se cambia qualcosa.
     try {
       await sincronizzaChatOrfani(env);
     } catch (errore) {
       console.error("Sincronizzazione chat non riuscita:", errore.message);
     }
+    await eseguiImportExcel(env, prova ? "prova" : "cron");
   },
 
   async fetch(request, env) {
@@ -2764,6 +3126,8 @@ export default {
           "/health",
           "/api/geocode",
           "/api/posizione-civico",
+          "/api/annunci",
+          "/api/annunci/versione",
           "/api/estrai",
           "/api/estrai-ospite",
           "/api/chat/pubblica",
@@ -2772,6 +3136,62 @@ export default {
           "/api/excel/importa",
         ],
       });
+    }
+
+    // Annunci per liste e mappa: arrivano dalla cache del Worker.
+    // Il browser manda la versione che ha gia: se coincide, risposta 304
+    // senza rileggere gli annunci da Firestore.
+    if (url.pathname === "/api/annunci" && request.method === "GET") {
+      const sessione = await verificaSessione(request, env);
+      if (sessione.errore) return sessione.errore;
+
+      try {
+        const meta = await leggiMetaAnnunci(env);
+        const versione = String(meta?.versione || "0");
+        const etag = `"${versione}"`;
+        const ifNoneMatch = (request.headers.get("if-none-match") || "")
+          .replace(/^W\//, "")
+          .trim();
+
+        if (ifNoneMatch && ifNoneMatch === etag) {
+          return new Response(null, {
+            status: 304,
+            headers: { ETag: etag, "Cache-Control": "no-store", ...CORS },
+          });
+        }
+
+        const cache = await leggiAnnunciCache(env, meta);
+        return rispostaJson({
+          ok: true,
+          versione: cache.versione,
+          aggiornatoAt: cache.aggiornatoAt,
+          properties: cache.properties,
+          roommateAds: cache.roommateAds,
+        });
+      } catch (errore) {
+        return rispostaJson(
+          { ok: false, error: `Annunci non disponibili: ${errore.message}` },
+          502
+        );
+      }
+    }
+
+    // Chiamato dal sito dopo una modifica agli annunci: cambia la versione
+    // della cache, cosi il prossimo controllo la ricarica una volta sola.
+    if (url.pathname === "/api/annunci/versione" && request.method === "POST") {
+      const sessione = await verificaSessione(request, env);
+      if (sessione.errore) return sessione.errore;
+
+      let motivo = "client";
+      try {
+        const body = await request.json();
+        motivo = String(body?.motivo || motivo).slice(0, 80);
+      } catch {
+        // corpo facoltativo
+      }
+
+      const versione = await invalidaCacheAnnunci(env, motivo);
+      return rispostaJson({ ok: true, versione });
     }
 
     // Posizione pubblica di una via con civico per la mappa degli annunci.
@@ -3015,6 +3435,7 @@ export default {
             });
           }
           await fsCommit(env, writes);
+          await invalidaCacheAnnunci(env, "eliminazione");
         }
 
         const messaggiAggiornati = await sincronizzaEliminazioneAnnuncio(
@@ -3074,6 +3495,7 @@ export default {
           listingType,
           "sistema"
         );
+        await invalidaCacheAnnunci(env, "eliminato");
         return rispostaJson({ ok: true, messaggiAggiornati });
       } catch (errore) {
         return rispostaJson(

@@ -4,7 +4,9 @@ import {
   collection,
   deleteDoc,
   doc,
+  endBefore,
   getDoc,
+  getDocs,
   limit,
   onSnapshot,
   orderBy,
@@ -24,6 +26,7 @@ import { ricordaAnnuncioOspiteLocale } from "../services/ospiti";
 import {
   ROOMMATES,
   nomePubblico,
+  secondi,
 } from "../utils/helpers";
 import { mascheraContatti, mascheraLink, trovaLink } from "../utils/contatti";
 import { MenuNavigazione } from "../components/Navbar";
@@ -31,6 +34,12 @@ import ContattaChatModal from "../components/ContattaChatModal";
 import AnnuncioPopup from "../components/AnnuncioPopup";
 
 const COLORI = ["#1f7a8c", "#7b4fa3", "#2d7d46", "#b0356a", "#3a5fb0", "#a0701a"];
+
+// Messaggi caricati all'apertura: il resto si chiede solo con il pulsante.
+const MESSAGGI_CARICATI = 50;
+const MESSAGGI_OSPITE = 30;
+const MESSAGGI_PRECEDENTI = 50;
+const MESSAGGI_PRECEDENTI_OSPITE = 30;
 
 const coloreNome = (uid = "") => {
   let h = 0;
@@ -111,6 +120,8 @@ const [indiceFissato, setIndiceFissato] = useState(0);
   const [messaggioDaContattare, setMessaggioDaContattare] = useState(null);
   const [annuncioAperto, setAnnuncioAperto] = useState(null);
   const [avvisoNotifiche, setAvvisoNotifiche] = useState("");
+  const [caricandoPrecedenti, setCaricandoPrecedenti] = useState(false);
+  const [haPrecedenti, setHaPrecedenti] = useState(true);
 
   const listaRef = useRef(null);
   const messaggiRef = useRef({});
@@ -157,20 +168,30 @@ const [indiceFissato, setIndiceFissato] = useState(0);
   }, [uid]);
 
   useEffect(() => {
+    const limite = auth.currentUser ? MESSAGGI_CARICATI : MESSAGGI_OSPITE;
     const q = query(
       collection(db, "chatMessages"),
       orderBy("createdAt", "desc"),
-      limit(auth.currentUser ? 150 : 30)
+      limit(limite)
     );
 
     return onSnapshot(
       q,
       (snap) => {
-        setMessaggi(
-          snap.docs
-            .map((d) => ({ id: d.id, ...d.data({ serverTimestamps: "estimate" }) }))
-            .reverse()
-        );
+        const nuovi = snap.docs.map((d) => ({
+          id: d.id,
+          ...d.data({ serverTimestamps: "estimate" }),
+        }));
+
+        // Unisce i nuovi messaggi a quelli già caricati: nessun buco
+        // quando la finestra scorre o dopo "Carica messaggi precedenti".
+        setMessaggi((precedenti) => {
+          const mappa = new Map(precedenti.map((m) => [m.id, m]));
+          nuovi.forEach((m) => mappa.set(m.id, m));
+          return [...mappa.values()].sort(
+            (a, b) => secondi(a.createdAt) - secondi(b.createdAt)
+          );
+        });
         setErrore("");
       },
       (error) => {
@@ -437,6 +458,66 @@ const [indiceFissato, setIndiceFissato] = useState(0);
     return "CONTATTA";
   };
 
+const caricaPrecedenti = async () => {
+  if (caricandoPrecedenti || !haPrecedenti) return;
+
+  const piuVecchio = messaggi[0];
+  const quando = piuVecchio?.createdAt;
+
+  if (!quando || typeof quando.seconds !== "number") {
+    setHaPrecedenti(false);
+    return;
+  }
+
+  const limite = utente ? MESSAGGI_PRECEDENTI : MESSAGGI_PRECEDENTI_OSPITE;
+  setCaricandoPrecedenti(true);
+  setErrore("");
+
+  try {
+    const snap = await getDocs(
+      query(
+        collection(db, "chatMessages"),
+        orderBy("createdAt", "desc"),
+        endBefore(quando),
+        limit(limite)
+      )
+    );
+
+    const vecchi = snap.docs.map((d) => ({
+      id: d.id,
+      ...d.data({ serverTimestamps: "estimate" }),
+    }));
+
+    if (vecchi.length < limite) setHaPrecedenti(false);
+
+    if (vecchi.length > 0) {
+      const el = listaRef.current;
+      const altezzaPrima = el ? el.scrollHeight : 0;
+
+      setMessaggi((precedenti) => {
+        const mappa = new Map(precedenti.map((m) => [m.id, m]));
+        vecchi.forEach((m) => mappa.set(m.id, m));
+        return [...mappa.values()].sort(
+          (a, b) => secondi(a.createdAt) - secondi(b.createdAt)
+        );
+      });
+
+      // Mantiene fermo il punto in cui si stava leggendo.
+      window.requestAnimationFrame(() => {
+        const lista = listaRef.current;
+        if (lista && altezzaPrima) {
+          lista.scrollTop += lista.scrollHeight - altezzaPrima;
+        }
+      });
+    }
+  } catch (error) {
+    console.error(error);
+    setErrore("Impossibile caricare i messaggi precedenti.");
+  } finally {
+    setCaricandoPrecedenti(false);
+  }
+};
+
 const fissaMessaggio = async (messaggio) => {
   if (!isAdmin) return;
 
@@ -495,9 +576,7 @@ const raggiungiMessaggio = (messageId) => {
 
   if (!elemento) {
     setErrore(
-      `Il messaggio originale non è compreso tra gli ultimi ${
-        utente ? 150 : 30
-      } messaggi caricati.`
+      "Il messaggio originale non è tra quelli caricati. Usa «Carica messaggi precedenti»."
     );
     return;
   }
@@ -547,7 +626,11 @@ const elimina = async (messaggio) => {
 
 useEffect(() => {
   const q = auth.currentUser
-    ? query(collection(db, "chatPins"), orderBy("pinnedAt", "desc"))
+    ? query(
+        collection(db, "chatPins"),
+        orderBy("pinnedAt", "desc"),
+        limit(20)
+      )
     : query(
         collection(db, "chatPins"),
         orderBy("pinnedAt", "desc"),
@@ -701,6 +784,25 @@ useEffect(() => {
         </div>
 
         <div className="chat__lista" ref={listaRef} onScroll={onScroll}>
+        {messaggi.length > 0 && (
+          <div className="chat__precedenti">
+            {haPrecedenti ? (
+              <button
+                type="button"
+                className="btn btn--sec btn--piccolo"
+                onClick={caricaPrecedenti}
+                disabled={caricandoPrecedenti}
+              >
+                {caricandoPrecedenti
+                  ? "Caricamento..."
+                  : "⬆ Carica messaggi precedenti"}
+              </button>
+            ) : (
+              <span className="tenue">Inizio della chat</span>
+            )}
+          </div>
+        )}
+
         {errore && <p className="alert alert--errore">{errore}</p>}
 
         {messaggi.length === 0 && !errore && (

@@ -10,6 +10,10 @@ import {
 import { db } from "../firebase";
 import { generaPublicId } from "../utils/helpers";
 import { sincronizzaAnnuncioEliminato } from "./sincronia";
+import {
+  invalidaCacheAnnunci,
+  svuotaCacheLocaleAnnunci,
+} from "./annunciCache";
 
 // Un annuncio pubblicato come ospite si può eliminare per 10 minuti.
 export const DURATA_ELIMINAZIONE_MS = 10 * 60 * 1000;
@@ -68,6 +72,7 @@ export async function creaAnnuncioOspite(tipo, dati) {
   });
 
   await batch.commit();
+  await invalidaCacheAnnunci();
 
   const record = {
     id: listingRef.id,
@@ -114,6 +119,7 @@ export async function eliminaAnnuncioOspite(record) {
   );
 
   // Il messaggio in chat che aveva generato l'annuncio diventa un segnaposto.
+  svuotaCacheLocaleAnnunci();
   await sincronizzaAnnuncioEliminato(record.id, record.tipo);
 }
 

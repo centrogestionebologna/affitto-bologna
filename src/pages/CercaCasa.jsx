@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
-import { collection, getDocs, query, where } from "firebase/firestore";
 
-import { db } from "../firebase";
+import { caricaAnnunci } from "../services/annunciCache";
 import PageContainer from "../components/PageContainer";
 import Filtri from "../components/Filtri";
 import ListingCard from "../components/ListingCard.jsx";
@@ -16,22 +15,25 @@ import {
   intentoAnnuncio,
 } from "../utils/helpers";
 
+// La lista mostra pochi annunci alla volta; la mappa li riceve sempre tutti.
+const ANNUNCI_PER_PAGINA = 12;
+const ANNUNCI_SUCCESSIVI = 12;
+
 function CercaCasa() {
   const [annunci, setAnnunci] = useState([]);
   const [caricamento, setCaricamento] = useState(true);
   const [errore, setErrore] = useState("");
   const [tab, setTab] = useState("offro");
   const [filtri, setFiltri] = useState({ ...FILTRI_INIZIALI });
+  const [quanti, setQuanti] = useState(ANNUNCI_PER_PAGINA);
 
   const { favIds, toggle } = useFavorites();
 
   useEffect(() => {
     const carica = async () => {
       try {
-        const snapshot = await getDocs(
-          query(collection(db, PROPERTIES), where("status", "==", "active"))
-        );
-        setAnnunci(snapshot.docs.map((d) => ({ id: d.id, ...d.data() })));
+        const dati = await caricaAnnunci();
+        setAnnunci(dati.properties.filter((a) => a.status === "active"));
       } catch (error) {
         console.error(error);
         setErrore("Impossibile caricare gli annunci. Riprova tra poco.");
@@ -43,6 +45,11 @@ function CercaCasa() {
     carica();
   }, []);
 
+  const aggiornaFiltri = (valore) => {
+    setFiltri(valore);
+    setQuanti(ANNUNCI_PER_PAGINA);
+  };
+
   const risultati = useMemo(
     () =>
       filtraEOrdina(
@@ -51,6 +58,8 @@ function CercaCasa() {
       ),
     [annunci, tab, filtri]
   );
+
+  const mostrati = risultati.slice(0, quanti);
 
   // Riferimenti per i suggerimenti: preferiti + criteri di ricerca attivi
   const riferimenti = [
@@ -77,7 +86,10 @@ function CercaCasa() {
           role="tab"
           aria-selected={tab === "offro"}
           className={"tab" + (tab === "offro" ? " is-attiva" : "")}
-          onClick={() => setTab("offro")}
+          onClick={() => {
+            setTab("offro");
+            setQuanti(ANNUNCI_PER_PAGINA);
+          }}
         >
           📢 Case offerte
         </button>
@@ -86,7 +98,10 @@ function CercaCasa() {
           role="tab"
           aria-selected={tab === "cerco"}
           className={"tab" + (tab === "cerco" ? " is-attiva" : "")}
-          onClick={() => setTab("cerco")}
+          onClick={() => {
+            setTab("cerco");
+            setQuanti(ANNUNCI_PER_PAGINA);
+          }}
         >
           🔎 Cercano casa
         </button>
@@ -98,7 +113,7 @@ function CercaCasa() {
 
       <Filtri
         filtri={filtri}
-        setFiltri={setFiltri}
+        setFiltri={aggiornaFiltri}
         mostraDeposito={tab === "offro"}
       />
 
@@ -117,7 +132,7 @@ function CercaCasa() {
             <button
               type="button"
               className="btn btn--sec"
-              onClick={() => setFiltri({ ...FILTRI_INIZIALI })}
+              onClick={() => aggiornaFiltri({ ...FILTRI_INIZIALI })}
             >
               Azzera filtri
             </button>
@@ -126,12 +141,13 @@ function CercaCasa() {
       ) : (
         <>
           <p className="tenue">
-            {risultati.length}{" "}
-            {risultati.length === 1 ? "annuncio" : "annunci"}
+            {mostrati.length < risultati.length
+              ? `Mostrati ${mostrati.length} di ${risultati.length} annunci`
+              : `${risultati.length} ${risultati.length === 1 ? "annuncio" : "annunci"}`}
           </p>
 
           <div className="griglia-annunci">
-            {risultati.map((a) => (
+            {mostrati.map((a) => (
               <ListingCard key={a.id} annuncio={a} tipo={PROPERTIES}>
                 <AzioniAnnuncio
                   annuncio={a}
@@ -142,6 +158,20 @@ function CercaCasa() {
               </ListingCard>
             ))}
           </div>
+
+          {mostrati.length < risultati.length && (
+            <div className="griglia-annunci__altro">
+              <button
+                type="button"
+                className="btn btn--sec"
+                onClick={() => setQuanti((q) => q + ANNUNCI_SUCCESSIVI)}
+              >
+                Mostra altri{" "}
+                {Math.min(ANNUNCI_SUCCESSIVI, risultati.length - mostrati.length)}{" "}
+                annunci
+              </button>
+            </div>
+          )}
         </>
       )}
 

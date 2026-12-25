@@ -340,6 +340,12 @@ textarea:focus {
 /* ---------- Card annunci ---------- */
 .griglia-annunci { display: grid; gap: 16px; }
 
+.griglia-annunci__altro {
+  display: flex;
+  justify-content: center;
+  margin-top: 16px;
+}
+
 .card {
   display: flex;
   flex-direction: column;
@@ -1086,6 +1092,16 @@ textarea:focus {
   margin: auto;
   color: var(--tenue);
   text-align: center;
+}
+
+.chat__precedenti {
+  display: flex;
+  justify-content: center;
+  padding: 4px 0 8px;
+}
+
+.chat__precedenti .tenue {
+  font-size: 0.8rem;
 }
 
 .chat__giorno {

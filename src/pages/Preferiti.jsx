@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
-import { deleteDoc, doc, getDoc } from "firebase/firestore";
+import { deleteDoc, doc } from "firebase/firestore";
 
+import { caricaAnnunci } from "../services/annunciCache";
 import { db } from "../firebase";
 import PageContainer from "../components/PageContainer";
 import ListingCard from "../components/ListingCard.jsx";
@@ -23,18 +24,27 @@ function Preferiti() {
 
     const carica = async () => {
       try {
-        const risultati = await Promise.all(
-          favDocs.map(async (fav) => {
-            const collezione =
-              fav.listingType === ROOMMATES ? ROOMMATES : PROPERTIES;
-            const snap = await getDoc(doc(db, collezione, fav.listingId));
-            return {
-              fav,
-              tipo: collezione,
-              annuncio: snap.exists() ? { id: snap.id, ...snap.data() } : null,
-            };
-          })
-        );
+        // Gli annunci arrivano dalla cache del Worker: nessuna lettura
+        // Firestore per ogni preferito.
+        const dati = await caricaAnnunci();
+        const indice = new Map();
+        dati.properties.forEach((a) => {
+          indice.set(`${PROPERTIES}/${a.id}`, { tipo: PROPERTIES, annuncio: a });
+        });
+        dati.roommateAds.forEach((a) => {
+          indice.set(`${ROOMMATES}/${a.id}`, { tipo: ROOMMATES, annuncio: a });
+        });
+
+        const risultati = favDocs.map((fav) => {
+          const collezione =
+            fav.listingType === ROOMMATES ? ROOMMATES : PROPERTIES;
+          const trovato = indice.get(`${collezione}/${fav.listingId}`);
+          return {
+            fav,
+            tipo: collezione,
+            annuncio: trovato?.annuncio || null,
+          };
+        });
 
         if (!attivo) return;
         setVoci(

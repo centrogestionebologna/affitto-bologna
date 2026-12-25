@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
-import { collection, getDocs, query, where } from "firebase/firestore";
 
-import { db } from "../firebase";
+import { caricaAnnunci } from "../services/annunciCache";
 import PageContainer from "../components/PageContainer";
 import Filtri from "../components/Filtri.jsx";
 import ListingCard from "../components/ListingCard.jsx";
@@ -10,22 +9,25 @@ import MappaAnnunci from "../components/MappaAnnunci";
 import useFavorites from "../hooks/useFavorites";
 import { FILTRI_INIZIALI, ROOMMATES, filtraEOrdina } from "../utils/helpers";
 
+// La lista mostra pochi annunci alla volta; la mappa li riceve sempre tutti.
+const ANNUNCI_PER_PAGINA = 12;
+const ANNUNCI_SUCCESSIVI = 12;
+
 function CercaCoinquilini() {
   const [annunci, setAnnunci] = useState([]);
   const [caricamento, setCaricamento] = useState(true);
   const [errore, setErrore] = useState("");
   const [tab, setTab] = useState("offro");
   const [filtri, setFiltri] = useState({ ...FILTRI_INIZIALI });
+  const [quanti, setQuanti] = useState(ANNUNCI_PER_PAGINA);
 
   const { favIds, toggle } = useFavorites();
 
   useEffect(() => {
     const carica = async () => {
       try {
-        const snapshot = await getDocs(
-          query(collection(db, ROOMMATES), where("status", "==", "active"))
-        );
-        setAnnunci(snapshot.docs.map((d) => ({ id: d.id, ...d.data() })));
+        const dati = await caricaAnnunci();
+        setAnnunci(dati.roommateAds.filter((a) => a.status === "active"));
       } catch (error) {
         console.error(error);
         setErrore("Impossibile caricare gli annunci. Riprova tra poco.");
@@ -37,10 +39,17 @@ function CercaCoinquilini() {
     carica();
   }, []);
 
+  const aggiornaFiltri = (valore) => {
+    setFiltri(valore);
+    setQuanti(ANNUNCI_PER_PAGINA);
+  };
+
   const risultati = useMemo(
     () => filtraEOrdina(annunci.filter((a) => a.roommateType === tab), filtri),
     [annunci, tab, filtri]
   );
+
+  const mostrati = risultati.slice(0, quanti);
 
   return (
     <PageContainer>
@@ -52,7 +61,10 @@ function CercaCoinquilini() {
           role="tab"
           aria-selected={tab === "offro"}
           className={"tab" + (tab === "offro" ? " is-attiva" : "")}
-          onClick={() => setTab("offro")}
+          onClick={() => {
+            setTab("offro");
+            setQuanti(ANNUNCI_PER_PAGINA);
+          }}
         >
           📢 Posti letto offerti
         </button>
@@ -61,7 +73,10 @@ function CercaCoinquilini() {
           role="tab"
           aria-selected={tab === "cerco"}
           className={"tab" + (tab === "cerco" ? " is-attiva" : "")}
-          onClick={() => setTab("cerco")}
+          onClick={() => {
+            setTab("cerco");
+            setQuanti(ANNUNCI_PER_PAGINA);
+          }}
         >
           🔎 Cercano posto letto
         </button>
@@ -73,7 +88,7 @@ function CercaCoinquilini() {
 
       <Filtri
         filtri={filtri}
-        setFiltri={setFiltri}
+        setFiltri={aggiornaFiltri}
         mostraDeposito={tab === "offro"}
       />
 
@@ -86,18 +101,40 @@ function CercaCoinquilini() {
           <p>Nessun annuncio trovato in questa sezione.</p>
         </div>
       ) : (
-        <div className="griglia-annunci">
-          {risultati.map((a) => (
-            <ListingCard key={a.id} annuncio={a} tipo={ROOMMATES}>
-              <AzioniAnnuncio
-                annuncio={a}
-                tipo={ROOMMATES}
-                salvato={favIds.has(a.id)}
-                onToggleSalva={() => toggle(a, ROOMMATES)}
-              />
-            </ListingCard>
-          ))}
-        </div>
+        <>
+          <p className="tenue">
+            {mostrati.length < risultati.length
+              ? `Mostrati ${mostrati.length} di ${risultati.length} annunci`
+              : `${risultati.length} ${risultati.length === 1 ? "annuncio" : "annunci"}`}
+          </p>
+
+          <div className="griglia-annunci">
+            {mostrati.map((a) => (
+              <ListingCard key={a.id} annuncio={a} tipo={ROOMMATES}>
+                <AzioniAnnuncio
+                  annuncio={a}
+                  tipo={ROOMMATES}
+                  salvato={favIds.has(a.id)}
+                  onToggleSalva={() => toggle(a, ROOMMATES)}
+                />
+              </ListingCard>
+            ))}
+          </div>
+
+          {mostrati.length < risultati.length && (
+            <div className="griglia-annunci__altro">
+              <button
+                type="button"
+                className="btn btn--sec"
+                onClick={() => setQuanti((q) => q + ANNUNCI_SUCCESSIVI)}
+              >
+                Mostra altri{" "}
+                {Math.min(ANNUNCI_SUCCESSIVI, risultati.length - mostrati.length)}{" "}
+                annunci
+              </button>
+            </div>
+          )}
+        </>
       )}
     </PageContainer>
   );

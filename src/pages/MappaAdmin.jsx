@@ -20,6 +20,7 @@ import {
   estraiAnnuncioDaTesto,
   geocodificaIndirizzo,
 } from "../services/mappa";
+import { invalidaCacheAnnunci } from "../services/annunciCache";
 import {
   DURATE,
   GENERI,
@@ -677,6 +678,7 @@ function MappaAdmin() {
       });
 
       await batch.commit();
+      await invalidaCacheAnnunci();
       applicaDati(await scaricaDati());
 
       setDraft(null);

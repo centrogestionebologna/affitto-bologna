@@ -113,7 +113,7 @@ function AnteprimaChat({
       query(
         collection(db, "chatMessages"),
         orderBy("createdAt", "desc"),
-        limit(30)
+        limit(12)
       ),
       (snap) => setMessaggi(snap.docs.map(leggiMessaggio).reverse()),
       (error) => {
