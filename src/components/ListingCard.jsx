@@ -135,12 +135,6 @@ export function ListingInfo({ a, tipo, anteprima = false }) {
 
       {posizione}
 
-      {a.sourceUrl && (
-        <p>
-          🔗 Annuncio originale{a.sourceName ? `: ${a.sourceName}` : ""}
-        </p>
-      )}
-
       {genere}
 
       {nuovoCerco ? (

@@ -51,7 +51,7 @@ const DEMO = [
     type: "listing",
     event: "new",
     listingType: "properties",
-    text: "🏠 Camera singola 🩷 Solo ragazze\n📍 Irnerio • Via Irnerio\n💶 € 450/mese (spese incluse)",
+    text: "🏠 Offerta casa: Camera singola 🩷 Solo ragazze\n📍 Irnerio • Via Irnerio\n💶 € 450/mese (spese incluse)",
     data: ADESSO,
   },
   {
@@ -67,7 +67,7 @@ const DEMO = [
     type: "listing",
     event: "reactivated",
     listingType: "roommateAds",
-    text: "🏠 Cerco posto letto 🩵 Solo ragazzi\n📍 Murri\n💶 Budget: € 400/mese",
+    text: "🔎 Ricerca posto coinquilino/a 🩵 Solo ragazzi\n📍 Murri\n💶 Budget: € 400/mese",
     data: ADESSO,
   },
 ];

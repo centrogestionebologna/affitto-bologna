@@ -29,17 +29,65 @@ export const ZONE_MAPPA = [
   { nome: "Santa Viola", centro: [44.5086, 11.3013], colore: "#be123c" },
   { nome: "Saragozza - San Luca", centro: [44.473, 11.3045], colore: "#6d28d9" },
   { nome: "Via Toscana - S. Ruffillo - Monte Donato", centro: [44.4604, 11.3611], colore: "#3f6212" },
-  // Comuni della provincia coperti dalla mappa.
-  { nome: "San Pietro in Casale", centro: [44.7167, 11.4000], colore: "#0e7490", comune: true },
-  { nome: "Cento", centro: [44.7270, 11.2870], colore: "#b45309", comune: true },
-  { nome: "San Giovanni in Persiceto", centro: [44.6380, 11.1850], colore: "#7e22ce", comune: true },
-  { nome: "Castelfranco Emilia", centro: [44.5950, 11.0520], colore: "#15803d", comune: true },
-  { nome: "Vignola", centro: [44.4810, 11.0050], colore: "#be123c", comune: true },
-  { nome: "Sasso Marconi", centro: [44.4000, 11.2470], colore: "#1d4ed8", comune: true },
-  { nome: "Pianoro", centro: [44.3830, 11.3330], colore: "#a16207", comune: true },
+  // Comuni della provincia coperti dalla mappa: tutti i comuni della
+  // Città metropolitana di Bologna, più Castelfranco Emilia e Vignola.
+  { nome: "Alto Reno Terme", centro: [44.1239, 10.9372], colore: "#decb45", comune: true },
+  { nome: "Anzola dell'Emilia", centro: [44.5467, 11.1933], colore: "#ba2174", comune: true },
+  { nome: "Argelato", centro: [44.6416, 11.3478], colore: "#53d926", comune: true },
+  { nome: "Baricella", centro: [44.6759, 11.5828], colore: "#21ba81", comune: true },
+  { nome: "Bentivoglio", centro: [44.6358, 11.4172], colore: "#bede45", comune: true },
+  { nome: "Borgo Tossignano", centro: [44.2757, 11.5898], colore: "#1c5c9c", comune: true },
+  { nome: "Budrio", centro: [44.5379, 11.5355], colore: "#26d935", comune: true },
+  { nome: "Calderara di Reno", centro: [44.5631, 11.2717], colore: "#21bab4", comune: true },
+  { nome: "Camugnano", centro: [44.1705, 11.0888], colore: "#d926ac", comune: true },
+  { nome: "Casalecchio di Reno", centro: [44.4760, 11.2757], colore: "#8bde45", comune: true },
+  { nome: "Casalfiumanese", centro: [44.2969, 11.6240], colore: "#1c319c", comune: true },
+  { nome: "Castel Guelfo di Bologna", centro: [44.4311, 11.6774], colore: "#26d971", comune: true },
+  { nome: "Castel Maggiore", centro: [44.5757, 11.3648], colore: "#b245de", comune: true },
   { nome: "Castel San Pietro Terme", centro: [44.4000, 11.5850], colore: "#0f766e", comune: true },
+  { nome: "Castel d'Aiano", centro: [44.2759, 10.9994], colore: "#9c9c1c", comune: true },
+  { nome: "Castel del Rio", centro: [44.2143, 11.5041], colore: "#57de45", comune: true },
+  { nome: "Castel di Casio", centro: [44.1630, 11.0358], colore: "#ba6821", comune: true },
+  { nome: "Castelfranco Emilia", centro: [44.5950, 11.0520], colore: "#15803d", comune: true },
+  { nome: "Castello d'Argile", centro: [44.6813, 11.2962], colore: "#26d9ad", comune: true },
+  { nome: "Castenaso", centro: [44.5089, 11.4698], colore: "#de45d7", comune: true },
+  { nome: "Castiglione dei Pepoli", centro: [44.1414, 11.1541], colore: "#719c1c", comune: true },
+  { nome: "Cento", centro: [44.7270, 11.2870], colore: "#b45309", comune: true },
+  { nome: "Crevalcore", centro: [44.7206, 11.1498], colore: "#215aba", comune: true },
+  { nome: "Dozza", centro: [44.3594, 11.6289], colore: "#45de65", comune: true },
+  { nome: "Fontanelice", centro: [44.2601, 11.5597], colore: "#5c1c9c", comune: true },
+  { nome: "Gaggio Montano", centro: [44.1970, 10.9329], colore: "#ba9b21", comune: true },
+  { nome: "Galliera", centro: [44.7492, 11.4265], colore: "#26c9d9", comune: true },
+  { nome: "Granarolo dell'Emilia", centro: [44.5532, 11.4432], colore: "#de45a4", comune: true },
+  { nome: "Grizzana Morandi", centro: [44.2574, 11.1529], colore: "#469c1c", comune: true },
+  { nome: "Imola", centro: [44.3535, 11.7141], colore: "#2126ba", comune: true },
+  { nome: "Lizzano in Belvedere", centro: [44.1618, 10.8940], colore: "#d95426", comune: true },
+  { nome: "Loiano", centro: [44.2683, 11.3234], colore: "#45de99", comune: true },
+  { nome: "Malalbergo", centro: [44.7187, 11.5322], colore: "#871c9c", comune: true },
+  { nome: "Marzabotto", centro: [44.3410, 11.2048], colore: "#a6ba21", comune: true },
   { nome: "Medicina", centro: [44.4780, 11.6380], colore: "#c2410c", comune: true },
+  { nome: "Minerbio", centro: [44.6242, 11.4907], colore: "#268dd9", comune: true },
   { nome: "Molinella", centro: [44.6170, 11.6670], colore: "#4d7c0f", comune: true },
+  { nome: "Monghidoro", centro: [44.2199, 11.3187], colore: "#de4570", comune: true },
+  { nome: "Monte San Pietro", centro: [44.4284, 11.1511], colore: "#1c9c1c", comune: true },
+  { nome: "Monterenzio", centro: [44.3269, 11.4061], colore: "#4f21ba", comune: true },
+  { nome: "Monzuno", centro: [44.2793, 11.2664], colore: "#d99026", comune: true },
+  { nome: "Mordano", centro: [44.3974, 11.8109], colore: "#45decc", comune: true },
+  { nome: "Ozzano dell'Emilia", centro: [44.4450, 11.4761], colore: "#9c1c86", comune: true },
+  { nome: "Pianoro", centro: [44.3830, 11.3330], colore: "#a16207", comune: true },
+  { nome: "Pieve di Cento", centro: [44.7132, 11.3066], colore: "#73ba21", comune: true },
+  { nome: "Sala Bolognese", centro: [44.6296, 11.2727], colore: "#de4c45", comune: true },
+  { nome: "San Benedetto Val di Sambro", centro: [44.2153, 11.2329], colore: "#d9cb26", comune: true },
+  { nome: "San Giorgio di Piano", centro: [44.6468, 11.3754], colore: "#45bdde", comune: true },
+  { nome: "San Giovanni in Persiceto", centro: [44.6380, 11.1850], colore: "#7e22ce", comune: true },
+  { nome: "San Lazzaro di Savena", centro: [44.4716, 11.4049], colore: "#9c1c5b", comune: true },
+  { nome: "San Pietro in Casale", centro: [44.7167, 11.4000], colore: "#0e7490", comune: true },
+  { nome: "Sant'Agata Bolognese", centro: [44.6637, 11.1333], colore: "#40ba21", comune: true },
+  { nome: "Sasso Marconi", centro: [44.4000, 11.2470], colore: "#1d4ed8", comune: true },
+  { nome: "Valsamoggia", centro: [44.4398, 11.0593], colore: "#3726d9", comune: true },
+  { nome: "Vergato", centro: [44.2827, 11.1073], colore: "#de7f45", comune: true },
+  { nome: "Vignola", centro: [44.4810, 11.0050], colore: "#be123c", comune: true },
+  { nome: "Zola Predosa", centro: [44.4897, 11.2183], colore: "#abd926", comune: true },
 ];
 
 export const ZONE = ZONE_MAPPA.map((z) => z.nome);
@@ -270,17 +318,22 @@ export function chiSono(a) {
 
 // Testo sintetico per i messaggi di servizio nella chat
 export function riepilogoChat(a, tipo) {
+  const casa = tipo === PROPERTIES;
   const cerco =
     (tipo === ROOMMATES || tipo === PROPERTIES) && a.roommateType === "cerco";
   const tipologia =
     a.propertyTypes?.length > 1
       ? `${a.propertyTypes.length} tipologie`
       : a.propertyType;
-  const cosa = cerco
-    ? tipo === ROOMMATES
-      ? "Cerco posto letto"
-      : "Cerco casa"
-    : tipologia;
+  const categoria = cerco
+    ? casa
+      ? "Ricerca casa"
+      : "Ricerca posto coinquilino/a"
+    : casa
+      ? "Offerta casa"
+      : "Offerta posto coinquilino/a";
+  const icona = cerco ? "🔎" : casa ? "🏠" : "👥";
+  const cosa = cerco ? categoria : `${categoria}: ${tipologia}`;
 
   const preferenza = String(a.genderPreference || "").trim();
   const soloGenere = /^solo\b/i.test(preferenza);
@@ -304,7 +357,7 @@ export function riepilogoChat(a, tipo) {
     rigaPrezzo = `€ ${a.monthlyPrice}/mese`;
   }
 
-  return [`🏠 ${rigaTipologia}`, `📍 ${rigaZona || "Zona non indicata"}`, `💶 ${rigaPrezzo}`]
+  return [`${icona} ${rigaTipologia}`, `📍 ${rigaZona || "Zona non indicata"}`, `💶 ${rigaPrezzo}`]
     .filter(Boolean)
     .join("\n");
 }
@@ -322,7 +375,8 @@ export function testoAnnuncioChat(messaggio, catalogo = []) {
   }
 
   const testo = String(messaggio?.text || "").trim();
-  if (!testo) return "🏠 Annuncio";
+  const casa = tipo === PROPERTIES;
+  if (!testo) return casa ? "🏠 Offerta casa" : "👥 Offerta posto coinquilino/a";
   if (testo.includes("\n")) return testo;
 
   const pezzi = testo
@@ -333,14 +387,28 @@ export function testoAnnuncioChat(messaggio, catalogo = []) {
     const prezzo = pezzi.find((p) => /€/.test(p)) || pezzi[1];
     const posizione = pezzi.find((p, i) => i > 0 && !/€/.test(p)) || "";
     const prima = pezzi[0].replace(/\s+[–—-]\s+.*$/, "");
+    const t = prima.toLowerCase();
+    const posto = /posto|coinquilin/.test(t);
+    let icona = casa ? "🏠" : "👥";
+    let titolo;
+    if (/^(?:cerco|ricerca)/.test(t)) {
+      icona = "🔎";
+      titolo = posto ? "Ricerca posto coinquilino/a" : "Ricerca casa";
+    } else if (/^(?:offro|offerta)/.test(t)) {
+      titolo = posto ? "Offerta posto coinquilino/a" : "Offerta casa";
+    } else {
+      titolo = `${
+        casa ? "Offerta casa" : "Offerta posto coinquilino/a"
+      }: ${prima}`;
+    }
     return [
-      `🏠 ${prima}`,
+      `${icona} ${titolo}`,
       `📍 ${posizione || "Zona non indicata"}`,
       `💶 ${prezzo}`,
     ].join("\n");
   }
 
-  return `🏠 ${testo}`;
+  return `${casa ? "🏠" : "👥"} ${testo}`;
 }
 
 export function messaggioAnnuncio(messaggio) {
