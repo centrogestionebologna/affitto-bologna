@@ -559,9 +559,9 @@ async function pubblicaAnnuncioDaChat(env, messageId, senderId, guest) {
   const cerco = draft.roommateType === "cerco";
   const propertyType = propertyTypeDaChat(draft.propertyType, tipo, testoNorm);
   const adesso = new Date();
-  const zones = (Array.isArray(draft.zones) ? draft.zones : [draft.zone])
-    .filter((z) => ZONE.includes(z))
-    .filter((z, i, elenco) => elenco.indexOf(z) === i);
+  // Le zone si ricavano solo dal testo scritto nel messaggio: l'AI non può
+  // aggiungerne di non nominate.
+  const zones = zoneDaTestoTutte(testo);
   const zone = zones[0] || "";
 
   // Sottozona solo se scritta nel messaggio.
