@@ -336,13 +336,6 @@ function MappaAnnunci({ annunci = [], tipo, singolo = false }) {
     .filter((voce) => !voce.posizione)
     .map((voce) => voce.annuncio);
 
-  const conteggi = {};
-  posizionate.forEach(({ posizione }) => {
-    if (posizione?.zona) {
-      conteggi[posizione.zona] = (conteggi[posizione.zona] || 0) + 1;
-    }
-  });
-
   useEffect(() => {
     const div = divRef.current;
     if (!div) return undefined;
@@ -641,25 +634,6 @@ function MappaAnnunci({ annunci = [], tipo, singolo = false }) {
 
       {singolo && senzaPosizione.length > 0 && (
         <p className="tenue">Posizione non indicata per questo annuncio.</p>
-      )}
-
-      {!singolo && (
-        <ul className="mappa-pubblica__legenda" aria-label="Zone della mappa">
-          {ZONE_MAPPA.map((z) => {
-            const n = conteggi[z.nome] || 0;
-            return (
-              <li key={z.nome} className={n === 0 ? "is-vuota" : undefined}>
-                <span
-                  className="mappa-pubblica__legenda-colore"
-                  style={{ background: z.colore }}
-                  aria-hidden="true"
-                />
-                {z.nome}
-                <span className="mappa-pubblica__legenda-n">{n}</span>
-              </li>
-            );
-          })}
-        </ul>
       )}
 
       {annunci.length === 0 && (

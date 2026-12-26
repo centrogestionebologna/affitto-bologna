@@ -1560,6 +1560,10 @@ const COLLEZIONE_ROOMMATES = "roommateAds";
 const STATO_EXCEL_DOC = "excelImport/stato";
 const SCADUTI_EXCEL_DOC = "excelImport/scaduti";
 const MESI_VALIDITA_EXCEL = 3;
+// Pulizia automatica quando la memoria stimata degli annunci supera la soglia.
+const MEMORIA_LIMITE_BYTES_DEFAULT = 1024 * 1024 * 1024; // 1 GiB
+const MEMORIA_SOGLIA = 0.7;
+const MEMORIA_OBIETTIVO = 0.6;
 
 const oggiIso = () => new Date().toISOString().slice(0, 10);
 
@@ -3429,6 +3433,97 @@ async function eliminaAnnunciExcelScaduti(env, adesso = new Date()) {
   return elenco.length;
 }
 
+function dataAnnuncio(doc) {
+  return (
+    dataValida(doc?.createdAt) ||
+    dataValida(doc?.updatedAt) ||
+    dataValida(doc?.importedAt) ||
+    new Date(0)
+  );
+}
+
+function stimaByteAnnuncio(doc) {
+  try {
+    return new TextEncoder().encode(JSON.stringify(doc || {})).length;
+  } catch {
+    return 0;
+  }
+}
+
+// Cancella gli annunci più vecchi quando la memoria stimata supera la soglia.
+async function pulisciMemoriaAnnunci(env) {
+  const limite = Number(env?.MEMORIA_LIMITE_BYTES) || MEMORIA_LIMITE_BYTES_DEFAULT;
+  const soglia = limite * MEMORIA_SOGLIA;
+  const obiettivo = limite * MEMORIA_OBIETTIVO;
+
+  let cache;
+  try {
+    cache = await leggiAnnunciCache(env);
+  } catch (errore) {
+    console.warn("Memoria annunci non leggibile:", errore.message);
+    return 0;
+  }
+
+  const annunci = [
+    ...(cache?.properties || []).map((doc) => ({
+      ...doc,
+      _tipo: COLLEZIONE_PROPERTIES,
+    })),
+    ...(cache?.roommateAds || []).map((doc) => ({
+      ...doc,
+      _tipo: COLLEZIONE_ROOMMATES,
+    })),
+  ];
+
+  let totale = annunci.reduce((s, doc) => s + stimaByteAnnuncio(doc), 0);
+  if (totale <= soglia) return 0;
+
+  const ordinati = [...annunci].sort(
+    (a, b) => dataAnnuncio(a).getTime() - dataAnnuncio(b).getTime()
+  );
+
+  let eliminati = 0;
+  for (const doc of ordinati) {
+    if (totale <= obiettivo) break;
+    const byte = stimaByteAnnuncio(doc);
+    try {
+      const writes = [
+        { delete: nomeDocumento(env, `${doc._tipo}/${doc.id}`) },
+      ];
+      if (doc.guest === true) {
+        writes.push({
+          delete: nomeDocumento(env, `guestListingSecrets/${doc.id}`),
+        });
+      }
+      await fsCommit(env, writes);
+      try {
+        await sincronizzaEliminazioneAnnuncio(env, doc.id, doc._tipo, "sistema");
+      } catch (errore) {
+        console.warn(
+          "Messaggi chat dell'annuncio rimosso per memoria non aggiornati:",
+          errore.message
+        );
+      }
+      totale -= byte;
+      eliminati += 1;
+    } catch (errore) {
+      console.warn(
+        `Eliminazione annuncio ${doc.id} per memoria non riuscita:`,
+        errore.message
+      );
+    }
+  }
+
+  if (eliminati > 0) {
+    try {
+      await invalidaCacheAnnunci(env, "memoria");
+    } catch (errore) {
+      console.warn("Cache non invalidata dopo pulizia memoria:", errore.message);
+    }
+  }
+  return eliminati;
+}
+
 async function eseguiImportExcel(env, trigger) {
   const inizio = Date.now();
   const adesso = new Date();
@@ -3845,6 +3940,14 @@ export default {
       console.error("Sincronizzazione chat non riuscita:", errore.message);
     }
     await eseguiImportExcel(env, prova ? "prova" : "cron");
+    try {
+      const rimossi = await pulisciMemoriaAnnunci(env);
+      if (rimossi > 0) {
+        console.log(`Pulizia memoria: ${rimossi} annunci rimossi.`);
+      }
+    } catch (errore) {
+      console.error("Pulizia memoria non riuscita:", errore.message);
+    }
   },
 
   async fetch(request, env) {

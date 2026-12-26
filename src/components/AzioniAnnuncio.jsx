@@ -279,6 +279,10 @@ function AzioniAnnuncio({ annuncio, tipo, salvato, onToggleSalva }) {
   return (
     <>
       <SalvaButton salvato={salvato} onToggle={onToggleSalva} />
+      <p className="tenue">
+        Verifica sempre l&apos;attendibilità dell&apos;annuncio e della persona
+        contattata. Affitto Bologna non si assume alcuna responsabilità.
+      </p>
       {esterno ? (
         <a
           className="btn btn--primario"

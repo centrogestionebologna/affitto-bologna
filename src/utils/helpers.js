@@ -127,10 +127,12 @@ export const classeBordoGenere = (valore) => {
 };
 
 export function testoGenere(valore) {
-  if (!valore) return "";
-  const sesso = sessoGenere(valore);
+  const testo = String(valore || "").trim();
+  // Quando il genere è indifferente non va mostrato nell'annuncio.
+  if (!testo || testo.toLowerCase() === "indifferente") return "";
+  const sesso = sessoGenere(testo);
   const cuore = sesso === "femmina" ? "🩷" : sesso === "maschio" ? "🩵" : "🤍";
-  return `${cuore} Genere: ${valore}`;
+  return `${cuore} Genere: ${testo}`;
 }
 
 export const OCCUPAZIONI = [
