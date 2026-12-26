@@ -276,6 +276,10 @@ function MappaAnnunci({ annunci = [], tipo, singolo = false }) {
   const [posizioniCiviche, setPosizioniCiviche] = useState(() =>
     Object.fromEntries(CACHE_POSIZIONI_CIVICHE)
   );
+  const posizioniCivicheRef = useRef(posizioniCiviche);
+  useEffect(() => {
+    posizioniCivicheRef.current = posizioniCiviche;
+  }, [posizioniCiviche]);
 
   const indirizziCivici = useMemo(() => {
     const indirizzi = new Set();
@@ -291,39 +295,59 @@ function MappaAnnunci({ annunci = [], tipo, singolo = false }) {
 
     let attivo = true;
     (async () => {
-      for (const indirizzo of indirizziCivici) {
-        if (!attivo) return;
-        if (posizioniCiviche[indirizzo]) continue;
+      const noti = posizioniCivicheRef.current || {};
+      const daAggiornare = {};
 
+      // Prima usa le posizioni già in cache, senza chiamate di rete.
+      indirizziCivici.forEach((indirizzo) => {
+        if (noti[indirizzo]) {
+          daAggiornare[indirizzo] = noti[indirizzo];
+          return;
+        }
         const inCache = CACHE_POSIZIONI_CIVICHE.get(indirizzo);
-        if (inCache) {
-          setPosizioniCiviche((precedenti) => ({
-            ...precedenti,
-            [indirizzo]: inCache,
-          }));
-          continue;
-        }
+        if (inCache) daAggiornare[indirizzo] = inCache;
+      });
 
-        try {
-          const pos = await posizioneCivico(indirizzo);
-          if (!attivo) return;
-          if (Number.isFinite(pos.lat) && Number.isFinite(pos.lng)) {
-            CACHE_POSIZIONI_CIVICHE.set(indirizzo, pos);
-            setPosizioniCiviche((precedenti) => ({
-              ...precedenti,
-              [indirizzo]: pos,
-            }));
+      // Poi carica in parallelo solo gli indirizzi mancanti, con una sola
+      // aggiornamento di stato alla fine: evita che i pin spariscano e
+      // ricompaiano mentre la mappa si carica.
+      const mancanti = indirizziCivici.filter(
+        (indirizzo) =>
+          !CACHE_POSIZIONI_CIVICHE.has(indirizzo) && !noti[indirizzo]
+      );
+
+      const esiti = await Promise.all(
+        mancanti.map(async (indirizzo) => {
+          if (!attivo) return null;
+          try {
+            const pos = await posizioneCivico(indirizzo);
+            if (Number.isFinite(pos?.lat) && Number.isFinite(pos?.lng)) {
+              CACHE_POSIZIONI_CIVICHE.set(indirizzo, pos);
+              return [indirizzo, pos];
+            }
+          } catch (errore) {
+            console.warn("Posizione civico non trovata:", errore.message);
           }
-        } catch (errore) {
-          console.warn("Posizione civico non trovata:", errore.message);
-        }
+          return null;
+        })
+      );
+
+      if (!attivo) return;
+      esiti.forEach((esito) => {
+        if (esito) daAggiornare[esito[0]] = esito[1];
+      });
+
+      if (Object.keys(daAggiornare).length > 0) {
+        setPosizioniCiviche((precedenti) => ({
+          ...precedenti,
+          ...daAggiornare,
+        }));
       }
     })();
 
     return () => {
       attivo = false;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [indirizziCivici]);
 
   const posizionate = useMemo(
@@ -497,7 +521,10 @@ function MappaAnnunci({ annunci = [], tipo, singolo = false }) {
     const perPunto = new Map();
     posizionate.forEach(({ annuncio: a, posizione }) => {
       if (!posizione) return;
-      const chiave = `${posizione.lat.toFixed(5)},${posizione.lng.toFixed(5)}`;
+      // Raggruppa anche i punti molto vicini, non solo quelli identici:
+      // evita che i pin si sovrappongano quando più annunci cadono nella
+      // stessa zona o via.
+      const chiave = `${posizione.lat.toFixed(4)},${posizione.lng.toFixed(4)}`;
       if (!perPunto.has(chiave)) perPunto.set(chiave, []);
       perPunto.get(chiave).push({ a, posizione });
     });
