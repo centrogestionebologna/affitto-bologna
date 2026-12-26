@@ -35,6 +35,7 @@ import {
   ROOMMATES,
   percorsoDettaglio,
   secondi,
+  zoneAnnuncio,
 } from "../utils/helpers";
 
 const TABS = [
@@ -286,15 +287,6 @@ function Impostazioni() {
             <option value="admin">Solo gli admin</option>
           </select>
         </div>
-
-        <label className="check">
-          <input
-            type="checkbox"
-            checked={imp.annunciInChat !== false}
-            onChange={(e) => setImp((p) => ({ ...p, annunciInChat: e.target.checked }))}
-          />
-          Pubblica in chat i nuovi annunci e quelli riattivati
-        </label>
 
         <div className="campo">
           <label htmlFor="imp-avviso">Avviso fissato in cima alla chat</label>
@@ -834,7 +826,9 @@ function ExcelAdmin() {
         <p className="tenue">
           Ogni mattina alle 7 il sistema controlla automaticamente il foglio
           Google: pubblica i nuovi annunci trovati con l&apos;AI e aggiorna
-          quelli già presenti.
+          quelli già presenti. Gli annunci importati dall&apos;Excel vengono
+          eliminati automaticamente dopo 3 mesi; una riga del foglio rimasta
+          invariata non viene ripubblicata.
         </p>
         <p>
           <a href={FOGLIO_EXCEL_URL} target="_blank" rel="noreferrer">
@@ -858,7 +852,9 @@ function ExcelAdmin() {
                 Righe nel foglio: {stato.righe} · nuovi: {stato.creati} ·
                 aggiornati: {stato.aggiornati} · invariati: {stato.invariati} ·
                 duplicati: {stato.duplicati || 0} · saltati: {stato.saltati} ·
-                annunci Excel pubblicati: {stato.totaleExcel}
+                eliminati dopo 3 mesi: {stato.eliminati || 0} · righe scadute:{" "}
+                {stato.scaduti || 0} · annunci Excel pubblicati:{" "}
+                {stato.totaleExcel}
                 {stato.modello ? ` · modello AI: ${stato.modello}` : ""}
               </p>
             )}
@@ -921,7 +917,7 @@ function ExcelAdmin() {
             <br />
             <small className="tenue">
               € {a.monthlyPrice}/mese · 📍{" "}
-              {a.zone || a.subzone || "senza posizione"} · dal{" "}
+              {zoneAnnuncio(a).join(" • ") || a.subzone || "senza posizione"} · dal{" "}
               {a.availableFrom}
               {a.updatedAt ? ` · aggiornato ${dataOra(a.updatedAt)}` : ""}
             </small>
@@ -1062,7 +1058,9 @@ function Segnalazioni({ utenti }) {
 function ChatAdmin({ utenti }) {
   const { dati, setDati, caricamento, errore } = useRaccolta("chatMessages", 100);
 
-  const lista = [...dati].sort((a, b) => secondi(b.createdAt) - secondi(a.createdAt));
+  const lista = [...dati]
+    .filter((m) => m.deleted !== true)
+    .sort((a, b) => secondi(b.createdAt) - secondi(a.createdAt));
 
   const elimina = async (m) => {
     if (
@@ -1073,27 +1071,9 @@ function ChatAdmin({ utenti }) {
       return;
     }
 
-    const collegato = Boolean(m.listingId) && (m.listingType === PROPERTIES || m.listingType === ROOMMATES);
-
     try {
       await archiviaEdEliminaMessaggio(m);
-      if (collegato) {
-        setDati((l) =>
-          l.map((x) =>
-            x.id === m.id
-              ? {
-                  ...x,
-                  deleted: true,
-                  text: "questo messaggio è stato eliminato",
-                  hasContact: false,
-                  hasLink: false,
-                }
-              : x
-          )
-        );
-      } else {
-        setDati((l) => l.filter((x) => x.id !== m.id));
-      }
+      setDati((l) => l.filter((x) => x.id !== m.id));
     } catch (error) {
       console.error(error);
       alert("Eliminazione non riuscita.");

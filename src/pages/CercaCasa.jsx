@@ -13,6 +13,7 @@ import {
   PROPERTIES,
   filtraEOrdina,
   intentoAnnuncio,
+  offertaSenzaPosizione,
 } from "../utils/helpers";
 
 // La lista mostra pochi annunci alla volta; la mappa li riceve sempre tutti.
@@ -33,7 +34,11 @@ function CercaCasa() {
     const carica = async () => {
       try {
         const dati = await caricaAnnunci();
-        setAnnunci(dati.properties.filter((a) => a.status === "active"));
+        setAnnunci(
+          dati.properties.filter(
+            (a) => a.status === "active" && !offertaSenzaPosizione(a)
+          )
+        );
       } catch (error) {
         console.error(error);
         setErrore("Impossibile caricare gli annunci. Riprova tra poco.");

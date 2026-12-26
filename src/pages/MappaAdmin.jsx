@@ -20,6 +20,7 @@ import {
   estraiAnnuncioDaTesto,
   geocodificaIndirizzo,
 } from "../services/mappa";
+import { pubblicaInChat } from "../services/annunci";
 import { invalidaCacheAnnunci } from "../services/annunciCache";
 import {
   DURATE,
@@ -34,6 +35,7 @@ import {
   percorsoDettaglio,
   secondi,
   totaleMensile,
+  zoneAnnuncio,
 } from "../utils/helpers";
 
 const BOLOGNA = [44.4949, 11.3426];
@@ -50,6 +52,7 @@ const DRAFT_VUOTO = {
   expensesExcluded: false,
   expensesAmount: "",
   deposit: "",
+  caparra: "",
   availableFrom: "",
   propertyType: TIPOLOGIE[0],
   genderPreference: "Indifferente",
@@ -472,6 +475,7 @@ function MappaAdmin() {
         expensesExcluded: !!d.expensesExcluded,
         expensesAmount: d.expensesAmount ? String(d.expensesAmount) : "",
         deposit: d.deposit ? String(d.deposit) : "",
+        caparra: d.caparra ? String(d.caparra) : "",
         availableFrom: d.availableFrom || "",
         propertyType: d.propertyType || TIPOLOGIE[0],
         genderPreference: d.genderPreference || "Indifferente",
@@ -623,8 +627,10 @@ function MappaAdmin() {
             ? Number(draft.expensesAmount || 0)
             : 0,
         deposit: cerco ? 0 : Number(draft.deposit || 0),
+        caparra: Number(draft.caparra || 0),
         availableFrom: draft.availableFrom,
         zone: draft.zone,
+        zones: [draft.zone],
         subzone: draft.subzone.trim(),
         propertyType: draft.propertyType,
         genderPreference: draft.genderPreference,
@@ -679,6 +685,9 @@ function MappaAdmin() {
 
       await batch.commit();
       await invalidaCacheAnnunci();
+
+      // Ogni annuncio creato viene annunciato anche in chat.
+      await pubblicaInChat({ id: listingRef.id, ...dati }, tipo, "new");
       applicaDati(await scaricaDati());
 
       setDraft(null);
@@ -1032,6 +1041,19 @@ function MappaAdmin() {
               )}
 
               <div className="campo">
+                <label htmlFor="map-caparra">
+                  {cercoDraft ? "Caparra disponibile (€, facoltativa)" : "Caparra (€, facoltativa)"}
+                </label>
+                <input
+                  id="map-caparra"
+                  type="number"
+                  min="0"
+                  value={draft.caparra}
+                  onChange={(e) => aggiornaDraft("caparra", e.target.value)}
+                />
+              </div>
+
+              <div className="campo">
                 <label htmlFor="map-date">
                   {cercoDraft ? "Cerco a partire dal" : "Prima disponibilità"}
                 </label>
@@ -1207,7 +1229,8 @@ function MappaAdmin() {
                 )}
                 <br />
                 <small className="tenue">
-                  {prezzoAnnuncio(a)} · {a.zone || "Zona non indicata"}
+                  {prezzoAnnuncio(a)} ·{" "}
+                  {zoneAnnuncio(a).join(" • ") || "Zona non indicata"}
                   {a.guest ? " · 👤 Ospite" : ""}
                 </small>
                 {loc && (

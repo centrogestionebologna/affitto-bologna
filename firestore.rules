@@ -68,7 +68,7 @@ service cloud.firestore {
         && d.contactInApp == false
         && d.keys().hasOnly([
           'title', 'description', 'monthlyPrice', 'expensesExcluded',
-          'expensesAmount', 'deposit', 'availableFrom', 'zone', 'subzone',
+          'expensesAmount', 'deposit', 'caparra', 'availableFrom', 'zone', 'zones', 'subzone',
           'propertyType', 'genderPreference', 'occupationPreference',
           'durationPreference', 'petsAllowed', 'smokersAllowed', 'photos',
           'propertyTypes', 'selfInfo', 'hiddenFields', 'roommateType',
@@ -85,6 +85,11 @@ service cloud.firestore {
         && d.monthlyPrice > 0
         && d.zone is string
         && d.zone.size() > 0
+        && d.zones is list
+        && d.zones.size() > 0
+        && d.zones.size() <= 82
+        && d.zones[0] == d.zone
+        && d.get('caparra', 0) >= 0
         && d.availableFrom is string
         && d.availableFrom.size() > 0
         && d.photos is list
@@ -118,6 +123,34 @@ service cloud.firestore {
         && chatAperta();
     }
 
+    // Messaggio di servizio per un annuncio appena creato da un ospite:
+    // deve puntare a un annuncio ospite realmente esistente.
+    function annuncioOspiteInChat() {
+      let d = request.resource.data;
+      return request.auth == null
+        && d.keys().hasOnly([
+          'type', 'event', 'text', 'listingId', 'listingType', 'listingTitle',
+          'senderId', 'createdAt'
+        ])
+        && d.type == 'listing'
+        && d.event == 'new'
+        && d.senderId == ''
+        && d.text is string
+        && d.text.size() > 0
+        && d.text.size() <= 1000
+        && d.listingId is string
+        && d.listingTitle is string
+        && d.createdAt == request.time
+        && (
+          (d.listingType == 'properties'
+            && exists(/databases/$(database)/documents/properties/$(d.listingId))
+            && get(/databases/$(database)/documents/properties/$(d.listingId)).data.get('guest', false) == true)
+          || (d.listingType == 'roommateAds'
+            && exists(/databases/$(database)/documents/roommateAds/$(d.listingId))
+            && get(/databases/$(database)/documents/roommateAds/$(d.listingId)).data.get('guest', false) == true)
+        );
+    }
+
     match /users/{uid} {
       allow read: if signed();
       allow create: if signed() && request.auth.uid == uid
@@ -148,7 +181,9 @@ service cloud.firestore {
 
     match /properties/{id} {
       allow read: if signed();
-      allow create: if (attivo() && request.resource.data.ownerId == request.auth.uid)
+      allow create: if (attivo() && request.resource.data.ownerId == request.auth.uid
+          && request.resource.data.zone is string
+          && request.resource.data.zone.size() > 0)
         || annuncioOspiteValido(id);
       allow update: if signed()
         && (resource.data.ownerId == request.auth.uid || isAdmin());
@@ -159,7 +194,9 @@ service cloud.firestore {
 
     match /roommateAds/{id} {
       allow read: if signed();
-      allow create: if (attivo() && request.resource.data.ownerId == request.auth.uid)
+      allow create: if (attivo() && request.resource.data.ownerId == request.auth.uid
+          && request.resource.data.zone is string
+          && request.resource.data.zone.size() > 0)
         || (annuncioOspiteValido(id)
             && request.resource.data.roommateType in ['offro', 'cerco']);
       allow update: if signed()
@@ -253,7 +290,8 @@ service cloud.firestore {
               && chatAperta())
         )
       )
-      || messaggioOspiteValido();
+      || messaggioOspiteValido()
+      || annuncioOspiteInChat();
 
       allow delete: if signed()
         && (isAdmin() || resource.data.senderId == request.auth.uid);

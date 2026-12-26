@@ -97,14 +97,10 @@ export async function notificaModificaAnnuncio(listingId, tipo, titolo) {
   }
 }
 
-// Messaggio di servizio nella chat: evento = "new" | "reactivated"
+// Messaggio di servizio nella chat: evento = "new" | "reactivated".
+// Ogni annuncio creato o riattivato viene sempre annunciato in chat.
 export async function pubblicaInChat(annuncio, tipo, evento) {
   try {
-    const impostazioni = await getDoc(doc(db, "settings", "community"));
-    if (impostazioni.exists() && impostazioni.data().annunciInChat === false) {
-      return;
-    }
-
     // Messaggio del sistema: in chat non compare il nome di chi pubblica.
     await addDoc(collection(db, "chatMessages"), {
       type: "listing",

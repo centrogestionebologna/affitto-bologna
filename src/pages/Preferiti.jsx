@@ -8,7 +8,12 @@ import ListingCard from "../components/ListingCard.jsx";
 import AzioniAnnuncio from "../components/AzioniAnnuncio";
 import Suggerimenti from "../components/Suggerimenti";
 import useFavorites from "../hooks/useFavorites";
-import { PROPERTIES, ROOMMATES, secondi } from "../utils/helpers";
+import {
+  PROPERTIES,
+  ROOMMATES,
+  offertaSenzaPosizione,
+  secondi,
+} from "../utils/helpers";
 
 function Preferiti() {
   const { favDocs, favIds, caricamento: caricandoFav, errore: erroreFav, toggle } =
@@ -39,10 +44,14 @@ function Preferiti() {
           const collezione =
             fav.listingType === ROOMMATES ? ROOMMATES : PROPERTIES;
           const trovato = indice.get(`${collezione}/${fav.listingId}`);
+          const annuncio =
+            trovato && !offertaSenzaPosizione(trovato.annuncio)
+              ? trovato.annuncio
+              : null;
           return {
             fav,
             tipo: collezione,
-            annuncio: trovato?.annuncio || null,
+            annuncio,
           };
         });
 

@@ -130,6 +130,7 @@ const [indiceFissato, setIndiceFissato] = useState(0);
 
   const listaRef = useRef(null);
   const messaggiRef = useRef({});
+  const finestraChatRef = useRef(new Set());
   const staInFondo = useRef(true);
   const inputFocus = useRef(false);
   const baseline = useRef(window.innerHeight);
@@ -183,15 +184,28 @@ const [indiceFissato, setIndiceFissato] = useState(0);
     return onSnapshot(
       q,
       (snap) => {
-        const nuovi = snap.docs.map((d) => ({
+        const tutti = snap.docs.map((d) => ({
           id: d.id,
           ...d.data({ serverTimestamps: "estimate" }),
         }));
+        const idsOra = new Set(tutti.map((m) => m.id));
+        const spariti = new Set();
+        finestraChatRef.current.forEach((id) => {
+          if (!idsOra.has(id)) spariti.add(id);
+        });
+        finestraChatRef.current = idsOra;
+
+        // I messaggi eliminati non compaiono più in chat.
+        const nuovi = tutti.filter((m) => m.deleted !== true);
 
         // Unisce i nuovi messaggi a quelli già caricati: nessun buco
         // quando la finestra scorre o dopo "Carica messaggi precedenti".
         setMessaggi((precedenti) => {
-          const mappa = new Map(precedenti.map((m) => [m.id, m]));
+          const mappa = new Map(
+            precedenti
+              .filter((m) => m.deleted !== true && !spariti.has(m.id))
+              .map((m) => [m.id, m])
+          );
           nuovi.forEach((m) => mappa.set(m.id, m));
           return [...mappa.values()].sort(
             (a, b) => secondi(a.createdAt) - secondi(b.createdAt)
@@ -502,10 +516,12 @@ const caricaPrecedenti = async () => {
       )
     );
 
-    const vecchi = snap.docs.map((d) => ({
-      id: d.id,
-      ...d.data({ serverTimestamps: "estimate" }),
-    }));
+    const vecchi = snap.docs
+      .map((d) => ({
+        id: d.id,
+        ...d.data({ serverTimestamps: "estimate" }),
+      }))
+      .filter((m) => m.deleted !== true);
 
     if (vecchi.length < limite) setHaPrecedenti(false);
 
@@ -866,30 +882,6 @@ useEffect(() => {
             ) : null;
 
           const puoEliminare = isAdmin || (Boolean(uid) && m.senderId === uid);
-
-          if (m.deleted === true) {
-            return (
-              <div
-                className="chat__riga chat__riga--eliminata"
-                key={m.id}
-                ref={(elemento) => {
-                  if (elemento) {
-                    messaggiRef.current[m.id] = elemento;
-                  } else {
-                    delete messaggiRef.current[m.id];
-                  }
-                }}
-              >
-                {separatore}
-                <div className="msg msg--eliminato">
-                  <span className="msg__testo msg__testo--eliminato">
-                    questo messaggio è stato eliminato
-                  </span>
-                  <span className="msg__ora">{ora(data)}</span>
-                </div>
-              </div>
-            );
-          }
 
           if (messaggioAnnuncio(m)) {
             return (

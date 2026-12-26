@@ -9,6 +9,7 @@ import {
 
 import { auth, db } from "../firebase";
 import PhotoUploader from "./PhotoUploader";
+import SelettoreZone from "./SelettoreZone";
 import {
   notificaModificaAnnuncio,
   pubblicaInChat,
@@ -23,7 +24,6 @@ import {
   OCCUPAZIONI,
   ROOMMATES,
   TIPOLOGIE,
-  ZONE,
   generaPublicId,
 } from "../utils/helpers";
 
@@ -34,8 +34,9 @@ const VUOTO = {
   expensesExcluded: false,
   expensesAmount: "",
   deposit: "",
+  caparra: "",
   availableFrom: "",
-  zone: "",
+  zones: [],
   subzone: "",
   propertyType: "Camera singola",
   genderPreference: "Indifferente",
@@ -62,8 +63,13 @@ function daIniziale(a) {
     expensesExcluded: !!a.expensesExcluded,
     expensesAmount: a.expensesAmount || "",
     deposit: a.deposit || "",
+    caparra: a.caparra || "",
     availableFrom: a.availableFrom || "",
-    zone: a.zone || "",
+    zones: Array.isArray(a.zones) && a.zones.length
+      ? a.zones
+      : a.zone
+        ? [a.zone]
+        : [],
     subzone: a.subzone || "",
     propertyType: a.propertyType || VUOTO.propertyType,
     genderPreference: a.genderPreference || VUOTO.genderPreference,
@@ -148,6 +154,14 @@ function AnnuncioForm({ tipo, roommateType, iniziale, ospite = false, onSaved, o
   const cambiaTipologia = (t) =>
     setTipologie((p) => (p.includes(t) ? p.filter((x) => x !== t) : [...p, t]));
 
+  const cambiaZona = (zona) =>
+    setF((p) => ({
+      ...p,
+      zones: p.zones.includes(zona)
+        ? p.zones.filter((x) => x !== zona)
+        : [...p.zones, zona],
+    }));
+
   const salva = async (e) => {
     e.preventDefault();
     setErrore("");
@@ -158,7 +172,7 @@ function AnnuncioForm({ tipo, roommateType, iniziale, ospite = false, onSaved, o
       return setErrore(cerco ? "Inserisci il budget mensile." : "Inserisci il canone mensile.");
     if (!cerco && f.expensesExcluded && !(Number(f.expensesAmount) > 0))
       return setErrore("Inserisci l'importo delle spese.");
-    if (!f.zone) return setErrore("Seleziona una zona.");
+    if (f.zones.length === 0) return setErrore("Seleziona almeno una zona sulla mappa.");
     if (cerco && tipologie.length === 0)
       return setErrore("Seleziona almeno una tipologia di alloggio cercata.");
     if (cerco && !chi.gender) return setErrore("Indica se sei una ragazza o un ragazzo.");
@@ -174,8 +188,10 @@ function AnnuncioForm({ tipo, roommateType, iniziale, ospite = false, onSaved, o
       expensesAmount:
         !cerco && f.expensesExcluded ? Number(f.expensesAmount) : 0,
       deposit: cerco ? 0 : Number(f.deposit || 0),
+      caparra: Number(f.caparra || 0),
       availableFrom: f.availableFrom,
-      zone: f.zone,
+      zone: f.zones[0],
+      zones: f.zones,
       subzone: f.subzone.trim(),
       propertyType: cerco ? tipologie.join(", ") : f.propertyType,
       genderPreference: f.genderPreference,
@@ -310,22 +326,35 @@ function AnnuncioForm({ tipo, roommateType, iniziale, ospite = false, onSaved, o
             </div>
           </>
         )}
+
+        <div className="campo">
+          <label htmlFor="a-caparra">
+            {cerco ? "Caparra disponibile (€, facoltativa)" : "Caparra (€, facoltativa)"}
+          </label>
+          <input id="a-caparra" type="number" min="0" {...campo("caparra")} />
+        </div>
       </div>
 
       <div className="blocco">
         <h4>{cerco ? "Cosa cerco" : "Dove e quando"}</h4>
 
-        <div className="griglia-campi">
-          <div className="campo">
-            <label htmlFor="a-zona">{cerco ? "Zona preferita" : "Zona"}</label>
-            <select id="a-zona" {...campo("zone")}>
-              <option value="">Seleziona zona</option>
-              {ZONE.map((z) => (
-                <option key={z}>{z}</option>
+        <div className="campo">
+          <label>
+            {cerco ? "Zone preferite" : "Zone"} (scegline anche più di una)
+          </label>
+          <SelettoreZone selezionate={f.zones} onCambia={cambiaZona} />
+          {f.zones.length > 0 && (
+            <div className="chips selettore-zone__scelte">
+              {f.zones.map((z) => (
+                <Chip key={z} attivo onClick={() => cambiaZona(z)}>
+                  ✓ {z} ✕
+                </Chip>
               ))}
-            </select>
-          </div>
+            </div>
+          )}
+        </div>
 
+        <div className="griglia-campi">
           <div className="campo">
             <label htmlFor="a-sottozona">Sottozona</label>
             <input

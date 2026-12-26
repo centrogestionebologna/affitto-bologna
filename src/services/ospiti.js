@@ -1,4 +1,5 @@
 import {
+  addDoc,
   collection,
   deleteDoc,
   doc,
@@ -8,7 +9,7 @@ import {
 } from "firebase/firestore";
 
 import { db } from "../firebase";
-import { generaPublicId } from "../utils/helpers";
+import { generaPublicId, riepilogoChat } from "../utils/helpers";
 import { sincronizzaAnnuncioEliminato } from "./sincronia";
 import {
   invalidaCacheAnnunci,
@@ -74,6 +75,22 @@ export async function creaAnnuncioOspite(tipo, dati) {
   await batch.commit();
   await invalidaCacheAnnunci();
 
+  // Ogni annuncio creato viene annunciato anche in chat.
+  try {
+    await addDoc(collection(db, "chatMessages"), {
+      type: "listing",
+      event: "new",
+      text: riepilogoChat({ id: listingRef.id, ...payload }, tipo),
+      listingId: listingRef.id,
+      listingType: tipo,
+      listingTitle: payload.title || "",
+      senderId: "",
+      createdAt: serverTimestamp(),
+    });
+  } catch (error) {
+    console.error("Messaggio in chat non creato", error);
+  }
+
   const record = {
     id: listingRef.id,
     tipo,
@@ -118,7 +135,7 @@ export async function eliminaAnnuncioOspite(record) {
     leggiAnnunciOspite().filter((x) => x.id !== record.id)
   );
 
-  // Il messaggio in chat che aveva generato l'annuncio diventa un segnaposto.
+  // I messaggi in chat collegati all'annuncio vengono tolti dalla chat.
   svuotaCacheLocaleAnnunci();
   await sincronizzaAnnuncioEliminato(record.id, record.tipo);
 }

@@ -126,7 +126,13 @@ function AnteprimaChat({
         orderBy("createdAt", "desc"),
         limit(12)
       ),
-      (snap) => setMessaggi(snap.docs.map(leggiMessaggio).reverse()),
+      (snap) =>
+        setMessaggi(
+          snap.docs
+            .map(leggiMessaggio)
+            .filter((m) => !m.deleted)
+            .reverse()
+        ),
       (error) => {
         console.error("Anteprima chat non disponibile:", error);
         setMessaggi([]);
@@ -236,20 +242,6 @@ function AnteprimaChat({
                     {etichettaGiorno(m.data)}
                   </div>
                 ) : null;
-
-              if (m.deleted) {
-                return (
-                  <div className="chat__riga" key={m.id}>
-                    {separatore}
-                    <div className="msg msg--eliminato">
-                      <span className="msg__testo msg__testo--eliminato">
-                        questo messaggio è stato eliminato
-                      </span>
-                      <span className="msg__ora">{ora(m.data)}</span>
-                    </div>
-                  </div>
-                );
-              }
 
               if (messaggioAnnuncio(m)) {
                 return (

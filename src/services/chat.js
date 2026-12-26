@@ -11,7 +11,7 @@ import { eliminaAnnuncioConChat } from "./sincronia";
 
 // Copia il messaggio nella lista dei messaggi eliminati (visibile solo agli
 // admin) e poi lo toglie dalla chat. Se il messaggio è collegato a un annuncio,
-// elimina anche l'annuncio e lascia in chat il segnaposto di eliminazione.
+// elimina anche l'annuncio e toglie dalla chat i messaggi collegati.
 export async function archiviaEdEliminaMessaggio(messaggio) {
   const utente = auth.currentUser;
 

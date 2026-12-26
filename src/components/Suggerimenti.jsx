@@ -3,7 +3,12 @@ import { useEffect, useState } from "react";
 import { auth } from "../firebase";
 import { caricaAnnunci } from "../services/annunciCache";
 import ListingCard from "./ListingCard";
-import { PROPERTIES, punteggioSuggerimento, secondi } from "../utils/helpers";
+import {
+  PROPERTIES,
+  offertaSenzaPosizione,
+  punteggioSuggerimento,
+  secondi,
+} from "../utils/helpers";
 
 // referenti: annunci (o criteri) su cui basare i suggerimenti
 // catalogo: annunci già caricati dalla pagina; se assente li prende dalla cache
@@ -19,7 +24,9 @@ function Suggerimenti({ referenti = [], catalogo, esclusi = [], onApri }) {
       .then((dati) => {
         if (attivo) {
           setCaricati(
-            dati.properties.filter((a) => a.status === "active")
+            dati.properties.filter(
+              (a) => a.status === "active" && !offertaSenzaPosizione(a)
+            )
           );
         }
       })
@@ -39,6 +46,7 @@ function Suggerimenti({ referenti = [], catalogo, esclusi = [], onApri }) {
     .filter(
       (a) =>
         a.status === "active" &&
+        !offertaSenzaPosizione(a) &&
         a.ownerId !== uid &&
         !esclusi.includes(a.id)
     )

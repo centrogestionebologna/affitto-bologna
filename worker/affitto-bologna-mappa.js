@@ -325,16 +325,14 @@ async function leggiMessaggioOspite(messageId, env) {
 // ---------------------------------------------------------------------------
 // Sincronizzazione chat <-> annunci
 // ---------------------------------------------------------------------------
-const TESTO_MESSAGGIO_ELIMINATO = "questo messaggio è stato eliminato";
-
 function tokenOspiteWorker() {
   return [...crypto.getRandomValues(new Uint8Array(24))]
     .map((b) => b.toString(16).padStart(2, "0"))
     .join("");
 }
 
-// Trasforma in "messaggio eliminato" tutti i messaggi collegati a un annuncio
-// eliminato e li archivia in deletedMessages.
+// Archivia in deletedMessages e toglie dalla chat tutti i messaggi collegati
+// a un annuncio eliminato.
 async function sincronizzaEliminazioneAnnuncio(
   env,
   listingId,
@@ -394,20 +392,8 @@ async function sincronizzaEliminazioneAnnuncio(
       currentDocument: { exists: false },
     });
 
-    const campi = {
-      deleted: true,
-      deletedAt: adesso,
-      deletedBy,
-      text: TESTO_MESSAGGIO_ELIMINATO,
-      hasContact: false,
-      hasLink: false,
-    };
     writes.push({
-      update: {
-        name: nomeDocumento(env, `chatMessages/${messaggio.id}`),
-        fields: toFields(campi),
-      },
-      updateMask: { fieldPaths: Object.keys(campi) },
+      delete: nomeDocumento(env, `chatMessages/${messaggio.id}`),
     });
     writes.push({
       delete: nomeDocumento(env, `chatContacts/${messaggio.id}`),
@@ -553,7 +539,12 @@ async function pubblicaAnnuncioDaChat(env, messageId, senderId, guest) {
     modello = "fallback";
   }
   const tipo = draft.listingType;
-  const prezzo = Number(draft.monthlyPrice);
+  const testoNorm = normalizzaTesto(testo);
+  let prezzo = Number(draft.monthlyPrice) || 0;
+  if (!(prezzo > 0) || !numeroNelTesto(prezzo, testo)) {
+    // Il prezzo deve essere scritto nel messaggio.
+    prezzo = prezzoDaTesto(testo);
+  }
   if (
     (tipo !== COLLEZIONE_PROPERTIES && tipo !== COLLEZIONE_ROOMMATES) ||
     !(prezzo > 0)
@@ -566,50 +557,103 @@ async function pubblicaAnnuncioDaChat(env, messageId, senderId, guest) {
   }
 
   const cerco = draft.roommateType === "cerco";
-  const propertyType = TIPOLOGIE.includes(draft.propertyType)
-    ? draft.propertyType
-    : "Camera singola";
+  const propertyType = propertyTypeDaChat(draft.propertyType, tipo, testoNorm);
   const adesso = new Date();
+  const zones = (Array.isArray(draft.zones) ? draft.zones : [draft.zone])
+    .filter((z) => ZONE.includes(z))
+    .filter((z, i, elenco) => elenco.indexOf(z) === i);
+  const zone = zones[0] || "";
+
+  // Sottozona solo se scritta nel messaggio.
+  const subzoneAI = testoPulito(draft.subzone, 120);
+  const viaMatch = testo.match(
+    /\b(?:via|viale|piazza|piazzale|vicolo|strada|largo|rotonda|circonvallazione)\s+[A-Za-zÀ-ÿ'’.\-]+(?:\s+[A-Za-zÀ-ÿ'’.\-]+){0,2}/i
+  );
+  const addressAI = testoPulito(draft.address, 180);
+  const subzone = (
+    subzoneAI &&
+    normalizzaTesto(subzoneAI) !== normalizzaTesto(zone) &&
+    testoNorm.includes(normalizzaTesto(subzoneAI))
+      ? subzoneAI
+      : viaMatch
+        ? viaMatch[0].replace(/[.,;:]+$/, "").trim()
+        : addressAI &&
+            normalizzaTesto(addressAI) !== normalizzaTesto(zone) &&
+            testoNorm.includes(normalizzaTesto(addressAI))
+          ? addressAI
+          : ""
+  ).slice(0, 120);
+
+  // Le offerte senza posizione non vengono pubblicate.
+  if (!cerco && !zone && !subzone) {
+    return {
+      pubblicato: false,
+      motivo: "L'annuncio non indica una posizione.",
+      modello,
+    };
+  }
+
+  const luogoTitolo = zone || subzone;
+  const title = `${propertyType}${
+    luogoTitolo ? ` – ${luogoTitolo}` : ""
+  }`.slice(0, 100);
+
+  // Spese, deposito e caparra solo se nominati nel messaggio.
+  const expensesExcluded = cerco ? null : speseDaTesto(testo);
+  const expensesAmount =
+    !cerco &&
+    expensesExcluded === true &&
+    Number(draft.expensesAmount) > 0 &&
+    numeroNelTesto(draft.expensesAmount, testo)
+      ? numeroPulito(draft.expensesAmount)
+      : 0;
+  const depositoAI = Number(draft.deposit) || 0;
+  const mensilitaDeposito = testo.match(/(\d+(?:[.,]\d+)?)\s*mensilit/i);
+  const deposit = cerco
+    ? 0
+    : depositoAI > 0 &&
+        /deposito|cauzion/i.test(testo) &&
+        numeroNelTesto(depositoAI, testo)
+      ? numeroPulito(depositoAI)
+      : /deposito|cauzion/i.test(testo) && mensilitaDeposito
+        ? Math.round(numeroIt(mensilitaDeposito[1]) * prezzo * 100) / 100
+        : 0;
+  const caparraAI = Number(draft.caparra) || 0;
+  const caparra =
+    caparraAI > 0 &&
+    /caparra/i.test(testo) &&
+    numeroNelTesto(caparraAI, testo)
+      ? numeroPulito(caparraAI)
+      : 0;
+
   const dati = {
-    title: (draft.title || "Annuncio da chat").slice(0, 100),
-    description: (draft.description || testo).slice(0, 2000),
+    title,
+    description: testo.slice(0, 2000),
     monthlyPrice: prezzo,
-    expensesExcluded:
-      !cerco && typeof draft.expensesExcluded === "boolean"
-        ? draft.expensesExcluded
-        : null,
-    expensesAmount:
-      !cerco && draft.expensesExcluded === true
-        ? Number(draft.expensesAmount || 0)
-        : 0,
-    deposit: cerco ? 0 : Number(draft.deposit || 0),
-    availableFrom: /^\d{4}-\d{2}-\d{2}$/.test(draft.availableFrom || "")
-      ? draft.availableFrom
-      : oggiIso(),
-    zone: ZONE.includes(draft.zone) ? draft.zone : "",
-    subzone: (draft.subzone || "").slice(0, 120),
+    expensesExcluded,
+    expensesAmount,
+    deposit,
+    caparra,
+    // Data solo se il messaggio parla di una disponibilità o di un mese.
+    availableFrom:
+      /subito|immediat|gennaio|febbraio|marzo|aprile|maggio|giugno|luglio|agosto|settembre|ottobre|novembre|dicembre|\d{1,2}[\/.-]\d{1,2}/.test(
+        testoNorm
+      ) && /^\d{4}-\d{2}-\d{2}$/.test(draft.availableFrom || "")
+        ? draft.availableFrom
+        : "",
+    zone,
+    zones,
+    subzone,
     propertyType,
-    genderPreference: [
-      "Solo ragazze",
-      "Preferibilmente ragazze",
-      "Solo ragazzi",
-      "Preferibilmente ragazzi",
-      "Indifferente",
-    ].includes(draft.genderPreference)
-      ? draft.genderPreference
-      : "Indifferente",
-    occupationPreference: [
-      "Solo studenti",
-      "Solo lavoratori",
-      "Studenti e lavoratori",
-    ].includes(draft.occupationPreference)
-      ? draft.occupationPreference
-      : "Studenti e lavoratori",
-    durationPreference: DURATE.includes(draft.durationPreference)
-      ? draft.durationPreference
-      : "Indifferente",
-    petsAllowed: draft.petsAllowed === true,
-    smokersAllowed: draft.smokersAllowed === true,
+    genderPreference: genereDaChat(draft.genderPreference, testo),
+    occupationPreference: occupazioneDaChat(draft.occupationPreference, testo),
+    durationPreference:
+      DURATE.includes(draft.durationPreference) &&
+      /breve|lungo|termine|periodo|mes[ei]|ann[oi]|semestr/.test(testoNorm)
+        ? draft.durationPreference
+        : "Indifferente",
+    petsAllowed: animaliDaTesto(testo),
+    smokersAllowed: fumatoriDaTesto(testo),
     photos: [],
     contactInApp: false,
     ownerId: senderId || "",
@@ -622,13 +666,6 @@ async function pubblicaAnnuncioDaChat(env, messageId, senderId, guest) {
   dati.roommateType = cerco ? "cerco" : "offro";
   if (cerco) {
     dati.propertyTypes = [propertyType];
-    dati.selfInfo = {
-      gender: "",
-      occupation: "",
-      smoker: false,
-      pets: false,
-    };
-    dati.hiddenFields = ["gender", "occupation", "smoker", "pets"];
   }
 
   const listingId = idCasuale();
@@ -842,22 +879,24 @@ Chiavi richieste:
 {
   "listingType": "properties" oppure "roommateAds" oppure "",
   "roommateType": "offro" oppure "cerco" oppure "",
-  "title": "titolo breve e chiaro dell'annuncio",
-  "description": "descrizione dell'annuncio ricavata dal messaggio",
+  "title": "titolo breve con solo il tipo di alloggio e la zona scritti nel messaggio, senza aggiungere altro",
+  "description": "il testo del messaggio, senza aggiungere informazioni",
   "address": "via e numero civico se scritti nel messaggio, altrimenti stringa vuota",
   "zone": una tra "Barca", "Bertalia - Noce", "Beverara", "Birra - Bargellino - Lavino", "Bolognina", "Borgo Panigale", "Casteldebole - Pontelungo", "Cirenaica - Massarenti - Scandellara", "Corticella - Dozza", "Croce Del Biacco - Roveri", "Fossolo - Due Madonne", "Galvani", "Irnerio", "Lungo Savena", "Malpighi", "Marconi", "Murri", "Osservanza - Paderno", "Pontevecchio - Mazzini", "Saffi", "San Donato Nuovo", "San Donato Vecchio", "Santa Viola", "Saragozza - San Luca", "Via Toscana - S. Ruffillo - Monte Donato", "San Pietro in Casale", "Cento", "San Giovanni in Persiceto", "Castelfranco Emilia", "Vignola", "Sasso Marconi", "Pianoro", "Castel San Pietro Terme", "Medicina", "Molinella" oppure "",
+  "zones": elenco di una o più zone scelte tra le stesse zone ufficiali; può essere vuoto,
   "subzone": "zona o via più precisa citata nel messaggio, altrimenti stringa vuota",
   "monthlyPrice": numero intero in euro oppure 0,
-  "expensesExcluded": true oppure false,
+  "expensesExcluded": true se le spese sono escluse, false se sono incluse, null se il messaggio non parla di spese,
   "expensesAmount": numero in euro oppure 0,
   "deposit": numero in euro oppure 0,
+  "caparra": numero in euro oppure 0,
   "availableFrom": "AAAA-MM-GG" oppure "",
   "propertyType": una tra "Camera singola", "Camera singola con bagno privato", "Camera doppia", "Camera doppia con bagno privato", "Intero appartamento" oppure "",
   "genderPreference": "Solo ragazze", "Preferibilmente ragazze", "Indifferente", "Preferibilmente ragazzi" oppure "Solo ragazzi",
-  "occupationPreference": "Solo studenti", "Solo lavoratori" oppure "Studenti e lavoratori",
+  "occupationPreference": "Solo studenti", "Solo lavoratori", "Studenti e lavoratori" oppure "" se non scritto,
   "durationPreference": una tra "Solo breve termine", "Preferenza breve termine", "Indifferente", "Preferenza lungo termine", "Solo lungo termine",
-  "petsAllowed": true oppure false,
-  "smokersAllowed": true oppure false,
+  "petsAllowed": true, false oppure null se non scritto,
+  "smokersAllowed": true, false oppure null se non scritto,
   "contactInApp": true oppure false,
   "notes": "eventuali dati mancanti o dubbi, altrimenti stringa vuota"
 }
@@ -868,12 +907,17 @@ Regole:
 - Usa "roommateAds" con roommateType "cerco" se qualcuno cerca un posto letto o una camera in condivisione; usa "roommateAds" con roommateType "offro" se qualcuno offre un posto letto o una camera in condivisione.
 - Per pubblicare un annuncio servono almeno il tipo di alloggio e un prezzo o budget maggiore di zero scritti nel messaggio. Se manca il prezzo, restituisci listingType "".
 - Estrai la via esatta solo se è scritta nel messaggio. Non inventare indirizzi.
-- Converti i prezzi in numeri senza simbolo €. Se c'è "spese escluse" o "bollette escluse", imposta expensesExcluded a true e expensesAmount se indicato.
+- Non inventare nulla: usa solo dati e parole scritte nel messaggio. Se un campo non è scritto, usa 0, "" oppure null come indicato.
+- Converti i prezzi in numeri senza simbolo €. Se c'è "spese escluse" o "bollette escluse", imposta expensesExcluded a true e expensesAmount se indicato. Se il messaggio non parla di spese lascia expensesExcluded a null.
 - Converti le date in formato AAAA-MM-GG usando come riferimento la "Data di oggi" indicata nel messaggio. Se manca l'anno, usa l'anno prossimo plausibile.
 - Non inserire numeri di telefono, email, username o altri contatti personali.
 - Se il messaggio è in inglese o in un'altra lingua, estrai comunque i dati.
 - Imposta genderPreference a "Solo ragazze" se il testo richiede solo donne, ragazze o studentesse; "Preferibilmente ragazze" se indica una preferenza per donne o ragazze; "Solo ragazzi" se richiede solo uomini, ragazzi o maschi; "Preferibilmente ragazzi" se indica una preferenza per uomini o ragazzi; altrimenti "Indifferente".
-- Scegli "zone" tra le 25 zone ufficiali elencate solo se il messaggio nomina chiaramente quella zona o una via o quartiere che le corrisponde (es. "Irnerio" per "zona universitaria", "via Zamboni", "via Irnerio", "piazza Verdi"; "Bolognina" per "Bolognina", "stazione"; "Beverara" per "via della Beverara"; "San Donato Vecchio" per "San Donato", "Fiera", "via del Lavoro"; "San Donato Nuovo" per "San Donato Nuovo", "Pilastro"; "Cirenaica - Massarenti - Scandellara" per "Massarenti", "Sant'Orsola", "via Mazzini", "Cirenaica"; "Murri" per "Murri", "Lunetta Gamberini", "via Nadi"; "Via Toscana - S. Ruffillo - Monte Donato" per "via Cilea", "San Ruffillo", "via dell'Uccellino"; "Pontevecchio - Mazzini" per "Ponte Vecchio", "via Lombardia"; "Saragozza - San Luca" per "Saragozza", "via Zucchi", "via Roncati"; "Saffi" per "Saffi", "via Montenero"; "Osservanza - Paderno" per "San Mamolo", "via di Barbiano"; "Santa Viola" per "Santa Viola", "zona MAST", "via Menganti"; "Casteldebole - Pontelungo" per "via del Triumvirato", "Casteldebole"; "Galvani" per "Santo Stefano", "Strada Maggiore", "Porta Castiglione", "Giardini Margherita"; "Malpighi" per "piazza Malpighi", "via San Felice", "viale Aldini", "centro"; "Marconi" per "via Milazzo", "via don Minzoni", "via Fontanina"). Se il messaggio cita Bologna in modo generico o una zona non riconducibile a una sola zona, usa "" e riporta il testo originale della zona in "subzone".
+- Imposta occupationPreference solo in base a ciò che il messaggio dice su studenti o lavoratori: "Solo studenti" se solo studenti, "Solo lavoratori" se solo lavoratori, "Studenti e lavoratori" se entrambi, "" se non è scritto.
+- petsAllowed e smokersAllowed: true solo se il messaggio dice esplicitamente che animali o fumatori sono ammessi, false solo se dice esplicitamente che non sono ammessi, null se non ne parla.
+- propertyType: usa "Camera doppia" per posto letto, posto in doppia, posto in bilocale, posto in tripla, camera doppia o matrimoniale; "Camera singola" per camera singola; "Camera singola con bagno privato" o "Camera doppia con bagno privato" solo se il messaggio parla di bagno privato; "Intero appartamento" per appartamento, casa, bilocale, trilocale, monolocale o attico.
+- Scegli "zones" tra le 25 zone ufficiali elencate solo se il messaggio nomina chiaramente quella zona o una via o quartiere che le corrisponde (es. "Irnerio" per "zona universitaria", "via Zamboni", "via Irnerio", "piazza Verdi"; "Bolognina" per "Bolognina", "stazione"; "Beverara" per "via della Beverara"; "San Donato Vecchio" per "San Donato", "Fiera", "via del Lavoro"; "San Donato Nuovo" per "San Donato Nuovo", "Pilastro"; "Cirenaica - Massarenti - Scandellara" per "Massarenti", "Sant'Orsola", "via Mazzini", "Cirenaica"; "Murri" per "Murri", "Lunetta Gamberini", "via Nadi"; "Via Toscana - S. Ruffillo - Monte Donato" per "via Cilea", "San Ruffillo", "via dell'Uccellino"; "Pontevecchio - Mazzini" per "Ponte Vecchio", "via Lombardia"; "Saragozza - San Luca" per "Saragozza", "via Zucchi", "via Roncati"; "Saffi" per "Saffi", "via Montenero"; "Osservanza - Paderno" per "San Mamolo", "via di Barbiano"; "Santa Viola" per "Santa Viola", "zona MAST", "via Menganti"; "Casteldebole - Pontelungo" per "via del Triumvirato", "Casteldebole"; "Galvani" per "Santo Stefano", "Strada Maggiore", "Porta Castiglione", "Giardini Margherita"; "Malpighi" per "piazza Malpighi", "via San Felice", "viale Aldini", "centro"; "Marconi" per "via Milazzo", "via don Minzoni", "via Fontanina"). Se il messaggio nomina più zone, mettile tutte in "zones" in ordine di importanza e metti la prima in "zone"; se non ne nomina nessuna, lascia "zones" vuoto e "zone" a "". Se il messaggio cita Bologna in modo generico o una zona non riconducibile a una sola zona, lascia "zones" vuoto e riporta il testo originale della zona in "subzone".
+- "caparra" è una somma facoltativa distinta da "deposit" (deposito cauzionale): valorizzala solo se il messaggio nomina una caparra (es. "caparra 500 €", "do una caparra", "caparra disponibile"), altrimenti 0. Non inventarla e non copiare il deposito.
 - Se il messaggio non parla di un annuncio immobiliare, restituisci listingType "" e spiega il motivo in notes.`;
 
 function estraiJson(dalTesto) {
@@ -917,6 +961,17 @@ function numeroPulito(valore, massimo = 100000) {
   return Math.round(numero * 100) / 100;
 }
 
+function zonaUfficiale(valore) {
+  const grezzo = testoPulito(valore, 80);
+  if (!grezzo) return "";
+  return (
+    ZONE.find((z) => z.toLowerCase() === grezzo.toLowerCase()) ||
+    ZONE.find((z) => normalizzaTesto(z) === normalizzaTesto(grezzo)) ||
+    zonaDaTesto(grezzo) ||
+    ""
+  );
+}
+
 function normalizzaDraft(dati, opzioni = {}) {
   const d = dati && typeof dati === "object" ? dati : {};
   const tipo = d.listingType === "roommateAds" || d.listingType === "properties"
@@ -928,13 +983,20 @@ function normalizzaDraft(dati, opzioni = {}) {
     : "";
   if (tipo && !roommateType) roommateType = "offro";
 
-  const zoneRaw = testoPulito(d.zone, 80);
-  const zonaTrovata =
-    ZONE.find((z) => z.toLowerCase() === zoneRaw.toLowerCase()) ||
-    ZONE.find((z) => normalizzaTesto(z) === normalizzaTesto(zoneRaw)) ||
-    zonaDaTesto(zoneRaw);
+  const zonesRaw = Array.isArray(d.zones)
+    ? [...d.zones]
+    : typeof d.zones === "string"
+      ? d.zones.split(/[,;/|]+|\s+e\s+/i)
+      : [];
+  zonesRaw.push(d.zone);
+  const zonesTrovate = [];
+  for (const grezzo of zonesRaw) {
+    const trovata = zonaUfficiale(grezzo);
+    if (trovata && !zonesTrovate.includes(trovata)) zonesTrovate.push(trovata);
+  }
   const zone =
-    zonaTrovata || (tipo && !opzioni.consentiZonaVuota ? "Irnerio" : "");
+    zonesTrovate[0] || (tipo && !opzioni.consentiZonaVuota ? "Irnerio" : "");
+  const zones = zonesTrovate.length ? zonesTrovate : zone ? [zone] : [];
 
   const propertyTypeRaw = testoPulito(d.propertyType, 60);
   const propertyType =
@@ -954,6 +1016,7 @@ function normalizzaDraft(dati, opzioni = {}) {
     description: testoPulito(d.description, 2000),
     address: testoPulito(d.address, 180),
     zone,
+    zones,
     subzone: testoPulito(d.subzone, 120),
     monthlyPrice: numeroPulito(d.monthlyPrice),
     expensesExcluded:
@@ -964,6 +1027,7 @@ function normalizzaDraft(dati, opzioni = {}) {
           : false,
     expensesAmount: numeroPulito(d.expensesAmount),
     deposit: numeroPulito(d.deposit),
+    caparra: numeroPulito(d.caparra),
     availableFrom,
     propertyType,
     genderPreference: [
@@ -1009,6 +1073,125 @@ function normalizzaDraft(dati, opzioni = {}) {
   };
 }
 
+// Tipologia per un annuncio da chat: accetta la scelta dell'AI solo se il
+// messaggio contiene le parole che la giustificano; altrimenti la ricava dal
+// testo senza aggiungere nulla.
+function propertyTypeDaChat(valore, tipo, testoNorm) {
+  const proposto = TIPOLOGIE.includes(valore) ? valore : "";
+  if (proposto) {
+    const casa = proposto === "Intero appartamento";
+    const doppia = /Camera doppia/.test(proposto);
+    const bagno = /bagno privato/.test(proposto);
+    const okCasa =
+      /appartamento|casa|bilocale|trilocale|quadrilocale|monolocale|intero|attico|loft/.test(
+        testoNorm
+      );
+    const okDoppia =
+      /doppia|doppio|matrimoniale|posto letto|posto in|tripla/.test(testoNorm);
+    const okSingola =
+      /singola|singolo|camera|stanza/.test(testoNorm) &&
+      !/doppia|doppio|matrimoniale|posto letto|posto in|tripla/.test(testoNorm);
+    const okBagno = /bagno privato/.test(testoNorm);
+    const ok = casa ? okCasa : doppia ? okDoppia : okSingola;
+    if (ok && (!bagno || okBagno)) return proposto;
+    if (ok && bagno && !okBagno) {
+      return proposto.replace(" con bagno privato", "");
+    }
+  }
+  // Testo completo del messaggio (non troncato) per la scelta di riserva.
+  const t = testoNorm;
+  const parlaCasa =
+    /appartamento|intero|bilocale|trilocale|quadrilocale|monolocale|attico|loft/.test(
+      t
+    );
+  const parlaCamera =
+    /posto|camera|stanza|letto|doppia|singola|matrimoniale|tripla/.test(t);
+  if (parlaCasa && !parlaCamera) return "Intero appartamento";
+  if (/bagno privato/.test(t)) {
+    return /doppia|matrimoniale|posto/.test(t)
+      ? "Camera doppia con bagno privato"
+      : "Camera singola con bagno privato";
+  }
+  if (/matrimoniale/.test(t) && /uso singolo/.test(t)) return "Camera singola";
+  if (/posto letto|posto in|doppia|tripla|matrimoniale/.test(t)) {
+    return "Camera doppia";
+  }
+  if (tipo === COLLEZIONE_PROPERTIES) {
+    return /camera|stanza|singola|singolo/.test(t)
+      ? "Camera singola"
+      : "Intero appartamento";
+  }
+  return "Camera singola";
+}
+
+function genereDaChat(valore, testo) {
+  const t = normalizzaTesto(testo);
+  const femminile = /ragazz[ae]|donn[ae]|femmin|studentess[ae]/.test(t);
+  const maschile = /ragazz[oi]|uomin[oi]|maschi[o]?/.test(t);
+  const preferenza = /preferibil|preferirei|meglio/.test(t);
+  const soloFemminile =
+    (/\bsolo\b|\bsoltanto\b|\bunicamente\b/.test(t) && femminile) ||
+    /\bno\s+(?:ragazzi|uomini|maschi)\b/.test(t) ||
+    /\bper\s+(?:una\s+|un\s+)?(?:ragazza|ragazze|donna|donne|studentessa|studentesse|femmina)\b/.test(
+      t
+    );
+  const soloMaschile =
+    (/\bsolo\b|\bsoltanto\b|\bunicamente\b/.test(t) && maschile) ||
+    /\bno\s+(?:ragazze|donne|femmine)\b/.test(t) ||
+    /\bper\s+(?:un\s+|una\s+)?(?:ragazzo|ragazzi|uomo|uomini|studente|studenti|maschio)\b/.test(
+      t
+    );
+  if (valore === "Preferibilmente ragazze" && femminile && preferenza) return valore;
+  if (valore === "Solo ragazze" && soloFemminile && !preferenza) return valore;
+  if (valore === "Preferibilmente ragazzi" && maschile && preferenza) return valore;
+  if (valore === "Solo ragazzi" && soloMaschile && !preferenza) return valore;
+  return "Indifferente";
+}
+
+function occupazioneDaChat(valore, testo) {
+  const t = normalizzaTesto(testo);
+  const studenti = /student|universitar/.test(t);
+  const lavoratori = /lavorator|lavoratric/.test(t);
+  if (!studenti && !lavoratori) return "";
+  if (valore === "Solo studenti" && studenti && !lavoratori) return valore;
+  if (valore === "Solo lavoratori" && lavoratori && !studenti) return valore;
+  if (valore === "Studenti e lavoratori" && studenti && lavoratori) return valore;
+  if (studenti && lavoratori) return "Studenti e lavoratori";
+  return studenti ? "Solo studenti" : "Solo lavoratori";
+}
+
+function animaliDaTesto(testo) {
+  const t = normalizzaTesto(testo);
+  if (!/animal|pet friendly/.test(t)) return null;
+  if (
+    /no\s+(?:fumatori\s*)?animal|senza animal|animali non ammett|non ammett.*animal|vietat.*animal/.test(
+      t
+    )
+  ) {
+    return false;
+  }
+  if (
+    /animali ammessi|animali ok|animali accettat|animali benvenut|accetto animal/.test(
+      t
+    )
+  ) {
+    return true;
+  }
+  return null;
+}
+
+function fumatoriDaTesto(testo) {
+  const t = normalizzaTesto(testo);
+  if (!/fumator|fumo|fumare|fumatric/.test(t)) return null;
+  if (/no fumator|non fumator|vietato fumare|senza fumator|fumatori non ammett/.test(t)) {
+    return false;
+  }
+  if (/fumatori ammessi|fumatori ok|fumator.*ammess|fumatric.*ammess/.test(t)) {
+    return true;
+  }
+  return null;
+}
+
 // Conversione di riserva per i messaggi della chat, usata solo quando l'AI
 // non è disponibile. Riconosce annunci espliciti con alloggio e prezzo.
 function estraiAnnuncioChatDeterministico(testoGrezzo) {
@@ -1042,27 +1225,11 @@ function estraiAnnuncioChatDeterministico(testoGrezzo) {
       t
     );
 
-  const schemiPrezzo = [
-    /(?:€|eur(?:o|i)?)\s*(\d{3,4})(?:[.,](\d{1,2}))?/,
-    /(\d{3,4})(?:[.,](\d{1,2}))?\s*(?:€|eur(?:o|i)?\b)/,
-    /(?:\bbudget|\bprezzo|\bcanone|\baffitto|\bmassimo|\bmax)\b\s*(?:di\s*)?(?:€\s*)?(\d{3,4})(?:[.,](\d{1,2}))?/,
-    /(\d{3,4})\s*(?:al mese|\/mese|mensili|mensile)\b/,
-  ];
-  let prezzo = 0;
-  for (const schema of schemiPrezzo) {
-    const match = tl.match(schema);
-    if (!match) continue;
-    const valore = Number(
-      `${match[1]}${match[2] ? "." + match[2] : ""}`
-    );
-    if (Number.isFinite(valore) && valore >= 100 && valore <= 5000) {
-      prezzo = Math.round(valore);
-      break;
-    }
-  }
+  const prezzo = prezzoDaTesto(tl);
   if (!prezzo) return null;
 
-  const zona = zonaDaTesto(testo);
+  const zones = zoneDaTestoTutte(testo);
+  const zona = zones[0] || "";
   const viaMatch = testo.match(
     /\b(?:via|viale|piazza|piazzale|vicolo|strada|largo|rotonda|circonvallazione)\s+[A-Za-zÀ-ÿ0-9'’.\-]+(?:\s+[A-Za-zÀ-ÿ0-9'’.\-]+){0,4}/i
   );
@@ -1120,10 +1287,26 @@ function estraiAnnuncioChatDeterministico(testoGrezzo) {
     expensesExcluded = false;
   }
 
+  const importoScritto =
+    "(\\d{1,3}(?:\\.\\d{3})+(?:,\\d{1,2})?|\\d{2,4}(?:[.,]\\d{1,2})?)";
   const depositoMatch = tl.match(
-    /(?:deposito|caparra|cauzione)\s*(?:di\s*)?(?:€\s*)?(\d{2,4})/
+    new RegExp(
+      `(?:deposito(?:\\s+cauzionale)?|cauzione)\\s*(?:di\\s*)?(?:€\\s*|euro\\s*)?${importoScritto}`
+    )
   );
-  const deposit = depositoMatch ? Number(depositoMatch[1]) : 0;
+  const deposit = depositoMatch ? numeroIt(depositoMatch[1]) : 0;
+  const caparraMatch =
+    tl.match(
+      new RegExp(
+        `(?:caparra(?:\\s+disponibile)?)\\s*(?:di\\s*)?(?:€\\s*|euro\\s*)?${importoScritto}`
+      )
+    ) ||
+    tl.match(
+      new RegExp(
+        `${importoScritto}\\s*(?:€|euro)?\\s*(?:di\\s+)?caparra\\b`
+      )
+    );
+  const caparra = caparraMatch ? numeroIt(caparraMatch[1]) : 0;
 
   let genderPreference = "Indifferente";
   if (
@@ -1176,11 +1359,13 @@ function estraiAnnuncioChatDeterministico(testoGrezzo) {
     title: `${titoloBase}${zona ? ` a ${zona}` : ""}`.slice(0, 100),
     description: testo.slice(0, 2000),
     zone: zona,
+    zones,
     subzone,
     monthlyPrice: prezzo,
     expensesExcluded: roommateType === "cerco" ? null : expensesExcluded,
     expensesAmount: 0,
     deposit: roommateType === "cerco" ? 0 : deposit,
+    caparra,
     availableFrom: "",
     propertyType,
     genderPreference,
@@ -1373,6 +1558,8 @@ const SPREADSHEET_ID = "1fNhTLU6x6qS8ts8GwhZZLNxOFusxG0xC";
 const COLLEZIONE_PROPERTIES = "properties";
 const COLLEZIONE_ROOMMATES = "roommateAds";
 const STATO_EXCEL_DOC = "excelImport/stato";
+const SCADUTI_EXCEL_DOC = "excelImport/scaduti";
+const MESI_VALIDITA_EXCEL = 3;
 
 const oggiIso = () => new Date().toISOString().slice(0, 10);
 
@@ -1385,12 +1572,14 @@ Ogni oggetto deve avere le chiavi:
   "roommateType": "offro" oppure "cerco" oppure "",
   "title": "solo tipo e zona scritti nella riga, senza aggiungere altro",
   "description": "solo il riassunto e i requisiti scritti nella riga, senza aggiungere informazioni",
-  "zone": una tra "Barca", "Bertalia - Noce", "Beverara", "Birra - Bargellino - Lavino", "Bolognina", "Borgo Panigale", "Casteldebole - Pontelungo", "Cirenaica - Massarenti - Scandellara", "Corticella - Dozza", "Croce Del Biacco - Roveri", "Fossolo - Due Madonne", "Galvani", "Irnerio", "Lungo Savena", "Malpighi", "Marconi", "Murri", "Osservanza - Paderno", "Pontevecchio - Mazzini", "Saffi", "San Donato Nuovo", "San Donato Vecchio", "Santa Viola", "Saragozza - San Luca", "Via Toscana - S. Ruffillo - Monte Donato", "San Pietro in Casale", "Cento", "San Giovanni in Persiceto", "Castelfranco Emilia", "Vignola", "Sasso Marconi", "Pianoro", "Castel San Pietro Terme", "Medicina", "Molinella" oppure "",
+  "zone": la prima zona di "zones" oppure "",
+  "zones": elenco di una o più zone tra "Barca", "Bertalia - Noce", "Beverara", "Birra - Bargellino - Lavino", "Bolognina", "Borgo Panigale", "Casteldebole - Pontelungo", "Cirenaica - Massarenti - Scandellara", "Corticella - Dozza", "Croce Del Biacco - Roveri", "Fossolo - Due Madonne", "Galvani", "Irnerio", "Lungo Savena", "Malpighi", "Marconi", "Murri", "Osservanza - Paderno", "Pontevecchio - Mazzini", "Saffi", "San Donato Nuovo", "San Donato Vecchio", "Santa Viola", "Saragozza - San Luca", "Via Toscana - S. Ruffillo - Monte Donato", "San Pietro in Casale", "Cento", "San Giovanni in Persiceto", "Castelfranco Emilia", "Vignola", "Sasso Marconi", "Pianoro", "Castel San Pietro Terme", "Medicina", "Molinella" oppure elenco vuoto,
   "subzone": "la Via scritta nella riga, altrimenti la zona",
   "monthlyPrice": numero intero o decimale in euro SOLO se il prezzo è scritto nella riga; 0 se manca o dice "non indicato",
   "expensesExcluded": true se la riga dice che le spese sono escluse, false se dice che sono incluse, "" se la riga non parla di spese,
   "expensesAmount": numero in euro SOLO se scritto, altrimenti 0,
   "deposit": numero in euro SOLO se scritto, altrimenti 0,
+  "caparra": numero in euro SOLO se scritto nella riga, altrimenti 0,
   "availableFrom": "AAAA-MM-GG" se la riga indica la disponibilità; "" se manca o dice "non indicato",
   "propertyType": una tra "Camera singola", "Camera singola con bagno privato", "Camera doppia", "Camera doppia con bagno privato", "Intero appartamento",
   "genderPreference": "Solo ragazze", "Preferibilmente ragazze", "Solo ragazzi" o "Preferibilmente ragazzi" solo se scritto nella riga, altrimenti "",
@@ -1404,16 +1593,16 @@ Regole:
 - Non inventare informazioni che non sono scritte nella riga. Se un dato manca, lascialo vuoto ("" oppure 0) senza fare supposizioni.
 - Non aggiungere metri quadri, piano, arredamento, servizi, distanze, numero di stanze o altri dettagli non presenti nella riga. Non scrivere "spese incluse" se non è scritto.
 - title: usa solo il tipo e la zona scritti nella riga. description: usa solo il riassunto e i requisiti scritti nella riga, senza aggiungere nulla.
-- Se la riga riporta le colonne Sezione, Offro/Cerco, Tipologia alloggio, Zona, Via, Genere, Occupazione, Deposito, Animali ammessi, Fumatori ammessi, usa quei valori come fonte principale.
+- Se la riga riporta le colonne Sezione, Offro/Cerco, Tipologia alloggio, Zona, Via, Genere, Occupazione, Deposito, Caparra, Animali ammessi, Fumatori ammessi, usa quei valori come fonte principale.
 - listingType: se Sezione contiene "Cerca Coinquilini" usa "roommateAds"; se contiene "Cerca Casa" usa "properties". roommateType: usa "cerco" se Offro/Cerco dice "Cerco", altrimenti "offro" (vale sia per "properties" sia per "roommateAds").
 - Usa "roommateAds" con roommateType "offro" per posti letto, posti in doppia, posti in bilocale, posti in tripla.
 - Usa "properties" per camere singole, matrimoniali uso singolo, singole in subentro, camere uso singola, appartamenti interi.
-- propertyType: usa la colonna Tipologia alloggio se è una di "Camera singola", "Camera singola con bagno privato", "Camera doppia", "Camera doppia con bagno privato", "Intero appartamento"; altrimenti "Camera doppia" per posti letto o posti in doppia, "Camera singola" per singole, matrimoniali uso singolo e singole in subentro, "Intero appartamento" per appartamenti interi.
-- Genere: usa la colonna Genere ("Solo ragazze", "Preferibilmente ragazze", "Solo ragazzi", "Preferibilmente ragazzi"; "tutti" o "non indicato" significano ""). Occupazione: usa la colonna Occupazione se compilata. Deposito: usa il numero della colonna Deposito, 0 se "non indicato". Animali/Fumatori: usa Sì/No nelle colonne Animali ammessi e Fumatori ammessi.
+- propertyType: usa la colonna Tipologia alloggio se è una di "Camera singola", "Camera singola con bagno privato", "Camera doppia", "Camera doppia con bagno privato", "Intero appartamento"; altrimenti "Camera doppia" per posti letto o posti in doppia, "Camera singola" per singole, matrimoniali uso singolo e singole in subentro, "Intero appartamento" per appartamenti interi, bilocali, trilocali, quadrilocali, monolocali e attici; "posto in bilocale" e "posto in trilocale" sono "Camera doppia".
+- Genere: usa la colonna Genere ("Solo ragazze", "Preferibilmente ragazze", "Solo ragazzi", "Preferibilmente ragazzi"; "tutti" o "non indicato" significano ""). Occupazione: usa la colonna Occupazione se compilata. Deposito: usa il numero della colonna Deposito, 0 se "non indicato". Caparra: usa il numero della colonna Caparra o il testo della riga (es. "caparra 500", "caparra disponibile"), 0 se manca o dice "non indicato"; la caparra è distinta dal deposito cauzionale, non copiare il deposito in caparra e non inventare. Animali/Fumatori: usa Sì/No nelle colonne Animali ammessi e Fumatori ammessi.
 - Prezzo: converti in numero senza simbolo € solo il prezzo scritto; se manca o dice "non indicato" scrivi 0. Non stimare né inventare prezzi. "a testa" o "a posto" è il prezzo per persona. "spese escluse", "bollette escluse", "utenze escluse" significano expensesExcluded true con expensesAmount 0 se non indicato; "condominio incluso", "tutto incluso", "spese incluse" significano expensesExcluded false; se la riga non parla di spese, condominio, bollette o utenze lascia expensesExcluded "" e expensesAmount 0. Se c'è un importo separato per spese o condominio, mettilo in expensesAmount e imposta expensesExcluded true.
 - Disponibilità: converti in AAAA-MM-GG se la riga indica una data di disponibilità, usando la data di oggi indicata nel messaggio ("subito" = data di oggi; "gennaio" = 1 gennaio; "metà gennaio" = 15 gennaio; "1 febbraio" = 1 febbraio dell'anno prossimo se la data è già passata). Se manca o dice "non indicato" lascia availableFrom vuoto (""): non usare la data di oggi. Se la riga indica solo una scadenza o un periodo senza una data di inizio chiara (es. "fino a marzo"), lascia availableFrom vuoto.
 - Requisiti: "solo donne", "studentesse", "ragazza" significano genderPreference "Solo ragazze"; "preferibilmente donne/ragazze" significa "Preferibilmente ragazze"; "solo maschi", "ragazzi" significano "Solo ragazzi"; "preferibilmente uomini/ragazzi" significa "Preferibilmente ragazzi"; se non è scritto lascia genderPreference "". "studenti" o "studentesse" significano occupationPreference "Solo studenti"; "lavoratori" o "lavoratrici" "Solo lavoratori"; entrambi "Studenti e lavoratori"; se non è scritto lascia occupationPreference "". "no fumatori" significa smokersAllowed false, fumatori ammessi solo se scritto esplicitamente, altrimenti ""; animali ammessi solo se scritto esplicitamente, "no animali" significa false, altrimenti "". durationPreference solo se la riga indica una durata, altrimenti "".
-- zone: scegli una delle 25 zone ufficiali SOLO se la riga nomina chiaramente quella zona, una via o un quartiere che le corrisponde (es. "Irnerio" per "via Zamboni", "zona universitaria", "via Irnerio", "Piazza Verdi"; "Bolognina" per "Bolognina", "stazione", "via della Liberazione"; "Beverara" per "via della Beverara"; "San Donato Vecchio" per "San Donato", "Fiera", "via del Lavoro"; "San Donato Nuovo" per "San Donato Nuovo", "Pilastro"; "Cirenaica - Massarenti - Scandellara" per "Massarenti", "Sant'Orsola", "via Mazzini"; "Murri" per "Murri", "Lunetta Gamberini", "via Nadi"; "Via Toscana - S. Ruffillo - Monte Donato" per "via Cilea", "San Ruffillo", "via dell'Uccellino"; "Pontevecchio - Mazzini" per "Ponte Vecchio", "via Lombardia"; "Saragozza - San Luca" per "Saragozza", "via Zucchi", "via Roncati"; "Saffi" per "Saffi", "via Montenero"; "Osservanza - Paderno" per "San Mamolo", "via di Barbiano"; "Santa Viola" per "Santa Viola", "zona MAST", "via Menganti"; "Casteldebole - Pontelungo" per "via del Triumvirato"; "Galvani" per "Santo Stefano", "Strada Maggiore", "Porta Castiglione"; "Malpighi" per "piazza Malpighi", "via San Felice", "viale Aldini", "centro"; "Marconi" per "via Milazzo", "via don Minzoni", "via Fontanina"). Se la riga cita una zona di Bologna non riconducibile a una di queste 25 zone o è troppo generica, usa "" e riporta il testo originale della zona in "subzone".
+- zones: scegli una o più delle 25 zone ufficiali SOLO se la riga nomina chiaramente quelle zone, una via o un quartiere che le corrisponde (es. "Irnerio" per "via Zamboni", "zona universitaria", "via Irnerio", "Piazza Verdi"; "Bolognina" per "Bolognina", "stazione", "via della Liberazione"; "Beverara" per "via della Beverara"; "San Donato Vecchio" per "San Donato", "Fiera", "via del Lavoro"; "San Donato Nuovo" per "San Donato Nuovo", "Pilastro"; "Cirenaica - Massarenti - Scandellara" per "Massarenti", "Sant'Orsola", "via Mazzini"; "Murri" per "Murri", "Lunetta Gamberini", "via Nadi"; "Via Toscana - S. Ruffillo - Monte Donato" per "via Cilea", "San Ruffillo", "via dell'Uccellino"; "Pontevecchio - Mazzini" per "Ponte Vecchio", "via Lombardia"; "Saragozza - San Luca" per "Saragozza", "via Zucchi", "via Roncati"; "Saffi" per "Saffi", "via Montenero"; "Osservanza - Paderno" per "San Mamolo", "via di Barbiano"; "Santa Viola" per "Santa Viola", "zona MAST", "via Menganti"; "Casteldebole - Pontelungo" per "via del Triumvirato"; "Galvani" per "Santo Stefano", "Strada Maggiore", "Porta Castiglione"; "Malpighi" per "piazza Malpighi", "via San Felice", "viale Aldini", "centro"; "Marconi" per "via Milazzo", "via don Minzoni", "via Fontanina"). Se la riga nomina più zone, inseriscile tutte in "zones" in ordine e metti la prima in "zone". Se la riga cita una zona di Bologna non riconducibile a una di queste 25 zone o è troppo generica, lascia "zones" vuoto e riporta il testo originale della zona in "subzone".
 - subzone: riporta la via e la zona scritte nella riga, senza inventare.
 - Non inserire numeri di telefono, email, username o altri contatti personali.
 - Se una riga non contiene un annuncio immobiliare, restituisci comunque l'oggetto con listingType "" e il motivo in notes.`;
@@ -1991,6 +2180,7 @@ async function scaricaRigheExcel(env) {
     prezzo: indice("prezzo"),
     disponibilita: indice("disponibil"),
     deposito: indice("deposito"),
+    caparra: indice("caparra"),
     animali: indice("animali"),
     fumatori: indice("fumatori"),
     requisiti: indice("requisit"),
@@ -2017,6 +2207,7 @@ async function scaricaRigheExcel(env) {
       prezzo: leggi(riga, "prezzo", 3),
       disponibilita: leggi(riga, "disponibilita", 4),
       deposito: leggi(riga, "deposito", -1),
+      caparra: leggi(riga, "caparra", -1),
       animali: leggi(riga, "animali", -1),
       fumatori: leggi(riga, "fumatori", -1),
       requisiti: leggi(riga, "requisiti", 5),
@@ -2039,6 +2230,7 @@ function testoRigaExcel(riga) {
     riga.prezzo && `Prezzo: ${riga.prezzo}`,
     riga.disponibilita && `Disponibilità: ${riga.disponibilita}`,
     riga.deposito && `Deposito: ${riga.deposito}`,
+    riga.caparra && `Caparra: ${riga.caparra}`,
     riga.animali && `Animali ammessi: ${riga.animali}`,
     riga.fumatori && `Fumatori ammessi: ${riga.fumatori}`,
     riga.requisiti && `Requisiti: ${riga.requisiti}`,
@@ -2078,6 +2270,54 @@ function numeroIt(testo) {
 
   const n = Number(s);
   return Number.isFinite(n) ? n : 0;
+}
+
+// Controlla che un numero sia scritto nel testo, anche con punti o virgole.
+function numeroNelTesto(numero, testo) {
+  const cifre = String(numero ?? "").replace(/[^\d]/g, "");
+  if (!cifre) return false;
+  const compatto = normalizzaTesto(testo).replace(/\s+/g, "");
+  return compatto.includes(cifre);
+}
+
+// Dice se il testo parla di spese: true = escluse, false = incluse,
+// null = non ne parla.
+function speseDaTesto(testo) {
+  const grezzo = String(testo || "");
+  const t = normalizzaTesto(grezzo);
+  const parla =
+    /spes|bollett|utenze|condominio|riscaldamento|tutto|tasse|forfait|esclus|inclus|compres|a parte/.test(
+      t
+    );
+  const haPiu = /\+/.test(grezzo);
+  if (!parla && !haPiu) return null;
+  if (/esclus|non inclus|a parte|oltre/.test(t)) return true;
+  if (/inclus|compres|senza spes|no spes/.test(t)) return false;
+  return true;
+}
+
+// Prezzo scritto nel messaggio (prima cifra plausibile come canone/budget).
+function prezzoDaTesto(testo) {
+  const tl = String(testo || "").toLowerCase();
+  const numero =
+    "(\\d{1,3}(?:\\.\\d{3})+(?:,\\d{1,2})?|\\d{3,4}(?:[.,]\\d{1,2})?)";
+  const schemi = [
+    new RegExp(`(?:€|eur(?:o|i)?)\\s*${numero}`),
+    new RegExp(`${numero}\\s*(?:€|eur(?:o|i)?\\b)`),
+    new RegExp(
+      `(?:\\bbudget|\\bprezzo|\\bcanone|\\baffitto|\\bmassimo|\\bmax)\\b\\s*(?:di\\s*)?(?:€\\s*)?${numero}`
+    ),
+    new RegExp(`${numero}\\s*(?:al mese|\\/mese|mensili|mensile)\\b`),
+  ];
+  for (const schema of schemi) {
+    const match = tl.match(schema);
+    if (!match) continue;
+    const valore = Math.round(numeroIt(match[1]));
+    if (Number.isFinite(valore) && valore >= 100 && valore <= 5000) {
+      return valore;
+    }
+  }
+  return 0;
 }
 
 function dataDaTesto(testo) {
@@ -2254,12 +2494,134 @@ const ZONE_RIGA = [
   ["Malpighi", ["centro", "dentro le mura"]],
 ];
 
-function zonaDaTesto(testo) {
+function zoneDaTestoTutte(testo) {
   const t = normalizzaTesto(testo);
+  if (!t) return [];
+  const trovate = [];
+  const chiaviUsate = new Set();
   for (const [zona, chiavi] of ZONE_RIGA) {
-    if (chiavi.some((chiave) => t.includes(chiave))) return zona;
+    if (trovate.includes(zona)) continue;
+    // Una stessa parola chiave non può indicare due zone diverse
+    // (es. "dozza" è sia un quartiere sia un comune).
+    const chiave = chiavi.find((k) => t.includes(k));
+    if (!chiave || chiaviUsate.has(chiave)) continue;
+    chiaviUsate.add(chiave);
+    trovate.push(zona);
+  }
+  return trovate;
+}
+
+function zonaDaTesto(testo) {
+  return zoneDaTestoTutte(testo)[0] || "";
+}
+
+// Zone ricavate da una riga Excel: prima la colonna Zona, poi la via e il
+// testo della riga. Restituisce tutte le zone riconosciute, senza duplicati.
+function zoneDaRiga(riga) {
+  const zonaRiga = valoreValido(riga.zona);
+  const viaRiga = valoreValido(riga.via);
+  const trovate = [];
+  const aggiungi = (zona) => {
+    if (zona && ZONE.includes(zona) && !trovate.includes(zona)) trovate.push(zona);
+  };
+
+  // La colonna Zona può contenere più zone (es. "Irnerio / Bolognina").
+  String(zonaRiga)
+    .split(/[,;/|]+|\s+e\s+/i)
+    .forEach((parte) => aggiungi(zonaUfficiale(parte)));
+
+  // Se la colonna Zona indica già zone ufficiali, sono quelle le zone della
+  // riga; altrimenti si ricavano dalla via e dal testo.
+  if (trovate.length === 0) {
+    zoneDaTestoTutte(
+      `${zonaRiga} ${viaRiga} ${riga.riassunto || ""} ${riga.requisiti || ""} ${riga.tipo || ""}`
+    ).forEach(aggiungi);
+  }
+
+  return trovate;
+}
+
+// Tipologia alloggio ricavata dal solo testo scritto (colonna o messaggio).
+// Restituisce "" se il testo non permette di capire la tipologia.
+function tipoAlloggioDaTesto(valore) {
+  const grezzo = testoPulito(valore, 80);
+  if (!grezzo) return "";
+  if (TIPOLOGIE.includes(grezzo)) return grezzo;
+  const t = normalizzaTesto(grezzo);
+  if (!t) return "";
+  if (/bagno privato/.test(t)) {
+    return /doppia|matrimoniale|posto/.test(t)
+      ? "Camera doppia con bagno privato"
+      : "Camera singola con bagno privato";
+  }
+  const parlaAppartamento =
+    /appartamento|intero|bilocale|trilocale|quadrilocale|monolocale|attico|loft/.test(
+      t
+    );
+  const parlaCamera =
+    /camera|stanza|posto|letto|posto in|doppia|tripla|matrimoniale|singola|singole/.test(
+      t
+    );
+  if (parlaCamera && !parlaAppartamento) {
+    if (/matrimoniale/.test(t) && /uso singolo/.test(t)) return "Camera singola";
+    if (/posto letto|posto in|doppia|tripla|matrimoniale/.test(t)) {
+      return "Camera doppia";
+    }
+    return "Camera singola";
+  }
+  if (parlaAppartamento) {
+    // "Posto in bilocale" è un posto letto, non un appartamento intero.
+    if (/posto|camera|stanza|letto|doppia|singola|matrimoniale|tripla/.test(t)) {
+      if (/matrimoniale/.test(t) && /uso singolo/.test(t)) return "Camera singola";
+      if (/posto letto|posto in|doppia|tripla|matrimoniale/.test(t)) {
+        return "Camera doppia";
+      }
+      return "Camera singola";
+    }
+    return "Intero appartamento";
   }
   return "";
+}
+
+// Deposito dalla colonna Deposito: importo in euro, oppure "N mensilità"
+// calcolate sul canone scritto.
+function depositoDaRiga(riga, prezzo) {
+  const testo = valoreValido(riga.deposito);
+  if (!testo) return 0;
+  const mensilita = testo.match(/(\d+(?:[.,]\d+)?)\s*mensilit/);
+  if (mensilita) {
+    const quante = numeroIt(mensilita[1]);
+    return quante > 0 && prezzo > 0
+      ? Math.round(quante * prezzo * 100) / 100
+      : 0;
+  }
+  return numeroIt(testo);
+}
+
+// Caparra scritta nella riga (colonna Caparra o testo): mai inventata.
+function caparraDaRiga(riga) {
+  const colonna = valoreValido(riga.caparra);
+  if (colonna) {
+    const numero = numeroIt(colonna);
+    if (numero > 0) return numero;
+  }
+  const testo = `${riga.riassunto || ""} ${riga.requisiti || ""} ${
+    riga.prezzo || ""
+  }`.toLowerCase();
+  const importo =
+    "(\\d{1,3}(?:\\.\\d{3})+(?:,\\d{1,2})?|\\d{2,4}(?:[.,]\\d{1,2})?)";
+  const match =
+    testo.match(
+      new RegExp(
+        `caparra(?:\\s+disponibile)?\\s*(?:di\\s*)?(?:€\\s*|euro\\s*)?${importo}`
+      )
+    ) ||
+    testo.match(
+      new RegExp(
+        `${importo}\\s*(?:€|euro)?\\s*(?:di\\s+)?caparra\\b`
+      )
+    );
+  return match ? numeroIt(match[1]) : 0;
 }
 
 // Conversione di riserva, usata quando l'AI non è disponibile (es. quota
@@ -2267,44 +2629,22 @@ function zonaDaTesto(testo) {
 // stesso schema dell'estrazione AI.
 function draftDaRigaExcel(riga) {
   const tipoRiga = valoreValido(riga.tipo);
-  const tipoTesto = normalizzaTesto(tipoRiga);
   const zonaRiga = valoreValido(riga.zona);
   const viaRiga = valoreValido(riga.via);
   const genereColonna = normalizzaTesto(riga.genere);
   const occupazioneColonna = normalizzaTesto(riga.occupazione);
   const animaliColonna = normalizzaTesto(riga.animali);
   const fumatoriColonna = normalizzaTesto(riga.fumatori);
-  const depositoTesto = valoreValido(riga.deposito);
   const prezzoTesto = String(riga.prezzo || "");
   const prezzo = /non indicato/i.test(prezzoTesto) ? 0 : numeroIt(prezzoTesto);
   const speseMatch = prezzoTesto.match(/\+\s*(?:circa\s*)?(\d+(?:[.,]\d+)?)\s*€/);
   const testoSpese = `${prezzoTesto} ${riga.riassunto || ""} ${riga.requisiti || ""}`;
-  const parlaDiSpese =
-    /spes|esclus|inclus|compres|bollett|utenze|condominio|riscaldamento|tutto|tasse|forfait|\+/i.test(
-      testoSpese
-    );
-  let expensesExcluded = null;
-  if (parlaDiSpese) {
-    expensesExcluded =
-      Boolean(speseMatch) ||
-      /esclus|bollette|utenze|non inclus|\+/i.test(testoSpese)
-        ? true
-        : false;
-  }
+  const expensesExcluded = speseDaTesto(testoSpese);
   const requisiti = normalizzaTesto(riga.requisiti);
   const riassunto = normalizzaTesto(riga.riassunto);
   const testoRequisiti = `${requisiti} ${riassunto}`;
 
-  let propertyType = TIPOLOGIE.includes(tipoRiga) ? tipoRiga : "Camera singola";
-  if (!TIPOLOGIE.includes(tipoRiga)) {
-    if (/doppia|posto letto|bilocale|tripla|posto in/.test(tipoTesto)) {
-      propertyType = "Camera doppia";
-    } else if (/matrimoniale|singola|singole/.test(tipoTesto)) {
-      propertyType = "Camera singola";
-    } else if (/appartamento|intero|monolocale|bilocale|trilocale|quadrilocale/.test(tipoTesto)) {
-      propertyType = "Intero appartamento";
-    }
-  }
+  const propertyType = tipoAlloggioDaTesto(tipoRiga) || "Camera singola";
 
   let genderPreference = "";
   if (genereColonna) {
@@ -2358,9 +2698,8 @@ function draftDaRigaExcel(riga) {
     durationPreference = "Preferenza lungo termine";
   }
 
-  const zone = ZONE.includes(zonaRiga)
-    ? zonaRiga
-    : zonaDaTesto(`${zonaRiga} ${viaRiga} ${riga.riassunto || ""}`);
+  const zones = zoneDaRiga(riga);
+  const zone = zones[0] || "";
   const luogoTitolo = zone || viaRiga;
   const titleBase = tipoRiga || propertyType;
   const title = `${titleBase.charAt(0).toUpperCase()}${titleBase.slice(1)}${
@@ -2384,11 +2723,19 @@ function draftDaRigaExcel(riga) {
     title,
     description: descrizione || riga.riassunto || title,
     zone,
-    subzone: (viaRiga || zonaRiga).slice(0, 120),
+    zones,
+    subzone: (
+      viaRiga ||
+      (zone && normalizzaTesto(zonaRiga) === normalizzaTesto(zone)
+        ? ""
+        : zonaRiga) ||
+      ""
+    ).slice(0, 120),
     monthlyPrice: prezzo,
     expensesExcluded: cerco ? null : expensesExcluded,
     expensesAmount: speseMatch ? numeroIt(speseMatch[1]) : 0,
-    deposit: cerco ? 0 : depositoTesto ? numeroIt(depositoTesto) : 0,
+    deposit: cerco ? 0 : depositoDaRiga(riga, prezzo),
+    caparra: caparraDaRiga(riga),
     availableFrom: dataDaTesto(riga.disponibilita),
     propertyType,
     genderPreference,
@@ -2402,7 +2749,7 @@ function draftDaRigaExcel(riga) {
 
 async function hashRigaExcel(riga) {
   const base = [
-    "v4",
+    "v5",
     riga.tipo,
     riga.zona,
     riga.via,
@@ -2413,6 +2760,7 @@ async function hashRigaExcel(riga) {
     riga.prezzo,
     riga.disponibilita,
     riga.deposito,
+    riga.caparra,
     riga.animali,
     riga.fumatori,
     riga.requisiti,
@@ -2645,7 +2993,6 @@ function datiAnnuncioExcel(riga, draft, chiave, hash) {
   const zonaRiga = valoreValido(riga.zona);
   const viaRiga = valoreValido(riga.via);
   const offroCerco = normalizzaTesto(riga.offroCerco);
-  const depositoTesto = valoreValido(riga.deposito);
   // Prezzo, titolo e descrizione vengono presi solo dal testo della riga:
   // l'AI non può inventare cifre, aggettivi o dettagli non scritti.
   const prezzo = /non indicato/i.test(riga.prezzo || "")
@@ -2659,14 +3006,27 @@ function datiAnnuncioExcel(riga, draft, chiave, hash) {
     offroCerco === "cerco" ||
     (!offroCerco && draft.roommateType === "cerco");
   const propertyType =
-    TIPOLOGIE.find((t) => t === tipoRiga) ||
-    (TIPOLOGIE.includes(draft.propertyType) ? draft.propertyType : "Camera singola");
+    tipoAlloggioDaTesto(tipoRiga) ||
+    (TIPOLOGIE.includes(draft.propertyType) ? draft.propertyType : "") ||
+    "Camera singola";
   const titleBase = tipoRiga || propertyType;
-  const zone = ZONE.includes(zonaRiga)
-    ? zonaRiga
-    : ZONE.includes(draft.zone)
-      ? draft.zone
-      : zonaDaTesto(`${zonaRiga} ${viaRiga} ${riga.riassunto || ""}`);
+  const zones = zoneDaRiga(riga);
+  const aggiungiZona = (valore) => {
+    if (ZONE.includes(valore) && !zones.includes(valore)) zones.push(valore);
+  };
+  const testoZone = normalizzaTesto(
+    `${zonaRiga} ${viaRiga} ${riga.riassunto || ""} ${riga.requisiti || ""} ${riga.tipo || ""}`
+  );
+  (Array.isArray(draft.zones) ? draft.zones : []).forEach((valore) => {
+    if (!ZONE.includes(valore)) return;
+    const chiavi = (ZONE_RIGA.find(([nome]) => nome === valore)?.[1] || []).concat(
+      normalizzaTesto(valore)
+    );
+    if (chiavi.some((chiave) => chiave && testoZone.includes(chiave))) {
+      aggiungiZona(valore);
+    }
+  });
+  const zone = zones[0] || "";
   const luogoTitolo = zone || viaRiga;
   const title = `${titleBase.charAt(0).toUpperCase()}${titleBase.slice(1)}${
     luogoTitolo ? ` – ${luogoTitolo}` : ""
@@ -2681,32 +3041,63 @@ function datiAnnuncioExcel(riga, draft, chiave, hash) {
     .join(" ")
     .slice(0, 2000);
   const description = (descrizioneRiga || title).slice(0, 2000);
-  const subzone = (viaRiga || draft.subzone || (zone ? "" : zonaRiga) || "").slice(0, 120);
+  const testoSubzone = normalizzaTesto(
+    `${zonaRiga} ${viaRiga} ${riga.riassunto || ""} ${riga.requisiti || ""} ${riga.tipo || ""}`
+  );
+  const subzoneAI = testoPulito(draft.subzone, 120);
+  const subzone = (
+    viaRiga ||
+    (subzoneAI &&
+    normalizzaTesto(subzoneAI) !== normalizzaTesto(zone) &&
+    testoSubzone.includes(normalizzaTesto(subzoneAI))
+      ? subzoneAI
+      : "") ||
+    (zone ? "" : zonaRiga) ||
+    ""
+  ).slice(0, 120);
+
+  // Le offerte senza posizione non vengono considerate.
+  if (!cerco && !zone && !subzone) {
+    return { errore: "Posizione non indicata" };
+  }
+
+  // La caparra si salva solo se scritta nella riga (colonna o testo):
+  // l'AI può leggerla, ma non inventarla.
+  const testoCaparra = `${riga.caparra || ""} ${riga.riassunto || ""} ${riga.requisiti || ""} ${riga.prezzo || ""}`;
+  const caparraScritta = /caparra/i.test(testoCaparra);
+  const caparra = caparraScritta
+    ? Number(draft.caparra) > 0
+      ? numeroPulito(draft.caparra)
+      : caparraDaRiga(riga)
+    : 0;
 
   // Anche i campi ricavati dall'AI vengono accettati solo se la riga contiene
   // un appiglio testuale: altrimenti restano vuoti (nessuna supposizione).
-  const testoRiga = normalizzaTesto(
-    `${riga.prezzo || ""} ${riga.requisiti || ""} ${riga.riassunto || ""}`
-  );
   const testoRequisiti = normalizzaTesto(
     `${riga.requisiti || ""} ${riga.riassunto || ""}`
   );
-
-  const parlaDiSpese =
-    /spes|esclus|inclus|compres|bollett|utenze|condominio|riscaldamento|tutto|tasse|forfait/.test(
-      testoRiga
-    ) || /\+/.test(String(riga.prezzo || ""));
-  const expensesExcluded =
-    !cerco &&
-    parlaDiSpese &&
-    typeof draft.expensesExcluded === "boolean"
-      ? draft.expensesExcluded
-      : null;
+  const testoSpese = `${riga.prezzo || ""} ${riga.riassunto || ""} ${riga.requisiti || ""}`;
+  const expensesExcluded = cerco ? null : speseDaTesto(testoSpese);
   const speseMatch = String(riga.prezzo || "").match(
     /\+\s*(?:circa\s*)?(\d+(?:[.,]\d+)?)\s*€/
   );
+  const speseTesto =
+    !cerco && expensesExcluded === true
+      ? normalizzaTesto(`${riga.riassunto || ""} ${riga.requisiti || ""}`).match(
+          /(?:spese|condominio|utenze)\s*(?:circa\s*)?(?:di\s*)?(\d{2,4})/
+        )
+      : null;
   const expensesAmount =
-    expensesExcluded === true && speseMatch ? numeroIt(speseMatch[1]) : 0;
+    !cerco && expensesExcluded === true
+      ? speseMatch
+        ? numeroIt(speseMatch[1])
+        : speseTesto
+          ? Number(speseTesto[1])
+          : Number(draft.expensesAmount) > 0 &&
+              numeroNelTesto(draft.expensesAmount, testoSpese)
+            ? numeroPulito(draft.expensesAmount)
+            : 0
+      : 0;
 
   const disponibilitaTesto = normalizzaTesto(riga.disponibilita);
   let availableFrom = /^\d{4}-\d{2}-\d{2}$/.test(draft.availableFrom || "")
@@ -2808,9 +3199,11 @@ function datiAnnuncioExcel(riga, draft, chiave, hash) {
     monthlyPrice: prezzo,
     expensesExcluded: cerco ? null : expensesExcluded,
     expensesAmount,
-    deposit: cerco ? 0 : depositoTesto ? numeroIt(depositoTesto) : 0,
+    deposit: cerco ? 0 : depositoDaRiga(riga, prezzo),
+    caparra,
     availableFrom,
     zone,
+    zones,
     subzone,
     propertyType,
     genderPreference,
@@ -2832,13 +3225,6 @@ function datiAnnuncioExcel(riga, draft, chiave, hash) {
   dati.roommateType = cerco ? "cerco" : "offro";
   if (cerco) {
     dati.propertyTypes = [propertyType];
-    dati.selfInfo = {
-      gender: "",
-      occupation: "",
-      smoker: false,
-      pets: false,
-    };
-    dati.hiddenFields = ["gender", "occupation", "smoker", "pets"];
   }
 
   return { tipo, dati };
@@ -2850,8 +3236,11 @@ const CAMPI_CONFRONTO = [
   "monthlyPrice",
   "expensesExcluded",
   "expensesAmount",
+  "deposit",
+  "caparra",
   "availableFrom",
   "zone",
+  "zones",
   "subzone",
   "propertyType",
   "roommateType",
@@ -2863,6 +3252,182 @@ const CAMPI_CONFRONTO = [
   "sourceUrl",
   "sourceName",
 ];
+
+function stessoValore(a, b) {
+  if (Array.isArray(a) || Array.isArray(b)) {
+    const uno = Array.isArray(a) ? a : [];
+    const due = Array.isArray(b) ? b : [];
+    return uno.length === due.length && uno.every((v, i) => v === due[i]);
+  }
+  return a === b;
+}
+
+// Testo del messaggio di servizio in chat per un annuncio creato dall'Excel.
+// Segue lo stesso formato di riepilogoChat nel sito.
+function riepilogoAnnuncioChat(a, tipo) {
+  const casa = tipo === COLLEZIONE_PROPERTIES;
+  const cerco =
+    (tipo === COLLEZIONE_ROOMMATES || tipo === COLLEZIONE_PROPERTIES) &&
+    a.roommateType === "cerco";
+  const tipologia =
+    Array.isArray(a.propertyTypes) && a.propertyTypes.length
+      ? a.propertyTypes.join(", ")
+      : a.propertyType || "";
+  const categoria = cerco
+    ? casa
+      ? "Ricerca casa"
+      : "Ricerca posto coinquilino/a"
+    : casa
+      ? "Offerta casa"
+      : "Offerta posto coinquilino/a";
+  const icona = cerco ? "🔎" : casa ? "🏠" : "👥";
+  const cosa = tipologia ? `${categoria}: ${tipologia}` : categoria;
+
+  const preferenza = String(a.genderPreference || "").trim();
+  const soloGenere = /^solo\b/i.test(preferenza);
+  const sesso = /(?:solo|preferibilmente|preferenza)\s*(?:ragazze|donne|femmine)/i.test(
+    preferenza
+  )
+    ? "femmina"
+    : /(?:solo|preferibilmente|preferenza)\s*(?:ragazzi|uomini|maschi)/i.test(
+          preferenza
+        )
+      ? "maschio"
+      : "";
+  const genereEmoji = sesso === "femmina" ? "🩷" : sesso === "maschio" ? "🩵" : "";
+  const rigaTipologia =
+    soloGenere && genereEmoji ? `${cosa} ${genereEmoji} ${preferenza}` : cosa;
+
+  const zone = Array.isArray(a.zones) && a.zones.length ? a.zones : a.zone ? [a.zone] : [];
+  const zonaTesto = zone.filter(Boolean).join(" • ");
+  const rigaZona = zonaTesto || a.subzone || "";
+
+  let rigaPrezzo;
+  if (cerco) {
+    rigaPrezzo = `Budget: € ${a.monthlyPrice}/mese`;
+  } else if (a.expensesExcluded === true) {
+    const spese =
+      Number(a.expensesAmount) > 0
+        ? ` + € ${a.expensesAmount} spese`
+        : " + spese escluse";
+    rigaPrezzo = `€ ${a.monthlyPrice}/mese${spese}`;
+  } else if (a.expensesExcluded === false) {
+    rigaPrezzo = `€ ${a.monthlyPrice}/mese (spese incluse)`;
+  } else {
+    rigaPrezzo = `€ ${a.monthlyPrice}/mese`;
+  }
+
+  const rigaCaparra =
+    Number(a.caparra) > 0
+      ? `🤝 ${cerco ? "Caparra disponibile" : "Caparra"}: € ${a.caparra}`
+      : "";
+
+  return [
+    `${icona} ${rigaTipologia}`,
+    `📍 ${rigaZona || "Zona non indicata"}`,
+    `💶 ${rigaPrezzo}`,
+    rigaCaparra,
+  ]
+    .filter(Boolean)
+    .join("\n");
+}
+
+function dataValida(valore) {
+  if (!valore) return null;
+  const data = valore instanceof Date ? valore : new Date(valore);
+  return Number.isNaN(data.getTime()) ? null : data;
+}
+
+// Un annuncio importato dall'Excel scade dopo 3 mesi dall'ultimo aggiornamento
+// utile (o dall'importazione se non è mai stato aggiornato).
+function annuncioExcelScaduto(annuncio, adesso = new Date()) {
+  const riferimento =
+    dataValida(annuncio.updatedAt) ||
+    dataValida(annuncio.importedAt) ||
+    dataValida(annuncio.createdAt);
+  if (!riferimento) return false;
+  const limite = new Date(adesso.getTime());
+  limite.setMonth(limite.getMonth() - MESI_VALIDITA_EXCEL);
+  return riferimento.getTime() < limite.getTime();
+}
+
+async function leggiScadutiExcel(env) {
+  try {
+    const documento = await fsLeggiDocumento(env, SCADUTI_EXCEL_DOC);
+    const chiavi = documento?.chiavi;
+    const mappa = new Map();
+    if (chiavi && typeof chiavi === "object") {
+      for (const [chiave, hash] of Object.entries(chiavi)) {
+        if (typeof hash === "string") mappa.set(chiave, hash);
+      }
+    }
+    return mappa;
+  } catch (errore) {
+    console.warn("Righe Excel scadute non lette:", errore.message);
+    return new Map();
+  }
+}
+
+async function salvaScadutiExcel(env, mappa) {
+  const chiavi = {};
+  for (const [chiave, hash] of mappa) chiavi[chiave] = hash;
+  await fsSalvaDocumento(env, SCADUTI_EXCEL_DOC, {
+    chiavi,
+    aggiornatoAt: new Date(),
+  });
+}
+
+// Elimina definitivamente gli annunci importati dall'Excel più vecchi di 3 mesi.
+// Ricorda chiave e impronta della riga: se la riga del foglio non cambia non
+// viene reimportata; se cambia torna come nuovo annuncio.
+async function eliminaAnnunciExcelScaduti(env, adesso = new Date()) {
+  const cache = await leggiAnnunciCache(env);
+  const elenco = [
+    ...cache.properties.map((doc) => ({
+      ...doc,
+      _tipo: COLLEZIONE_PROPERTIES,
+    })),
+    ...cache.roommateAds.map((doc) => ({
+      ...doc,
+      _tipo: COLLEZIONE_ROOMMATES,
+    })),
+  ].filter(
+    (doc) => doc.source === "excel" && annuncioExcelScaduto(doc, adesso)
+  );
+
+  if (elenco.length === 0) return 0;
+
+  await fsCommit(
+    env,
+    elenco.map((doc) => ({
+      delete: nomeDocumento(env, `${doc._tipo}/${doc.id}`),
+    }))
+  );
+
+  const scaduti = await leggiScadutiExcel(env);
+  elenco.forEach((doc) => {
+    if (doc.excelKey) scaduti.set(doc.excelKey, String(doc.excelRowHash || ""));
+  });
+  try {
+    await salvaScadutiExcel(env, scaduti);
+  } catch (errore) {
+    console.warn("Righe Excel scadute non salvate:", errore.message);
+  }
+
+  for (const doc of elenco) {
+    try {
+      await sincronizzaEliminazioneAnnuncio(env, doc.id, doc._tipo, "sistema");
+    } catch (errore) {
+      console.warn(
+        "Messaggi chat dell'annuncio scaduto non rimossi:",
+        errore.message
+      );
+    }
+  }
+
+  await invalidaCacheAnnunci(env, "excel-scaduti");
+  return elenco.length;
+}
 
 async function eseguiImportExcel(env, trigger) {
   const inizio = Date.now();
@@ -2878,6 +3443,8 @@ async function eseguiImportExcel(env, trigger) {
     invariati: 0,
     saltati: 0,
     duplicati: 0,
+    eliminati: 0,
+    scaduti: 0,
     conAI: 0,
     fallback: 0,
     problemi: [],
@@ -2887,6 +3454,18 @@ async function eseguiImportExcel(env, trigger) {
   };
 
   try {
+    // Prima elimina gli annunci Excel più vecchi di 3 mesi.
+    try {
+      stato.eliminati = await eliminaAnnunciExcelScaduti(env, adesso);
+    } catch (errore) {
+      console.warn(
+        "Eliminazione annunci Excel scaduti non riuscita:",
+        errore.message
+      );
+    }
+
+    const scaduti = await leggiScadutiExcel(env);
+    let scadutiCambiati = false;
     const righe = (await scaricaRigheExcel(env)).map((r, i) => ({
       ...r,
       n: i + 1,
@@ -2929,6 +3508,12 @@ async function eseguiImportExcel(env, trigger) {
       const hash = await hashRigaExcel(riga);
       const tipoAtteso = tipoDaRiga(riga);
       const esistente = esistenti.get(chiave) || null;
+      const rigaScaduta = scaduti.get(chiave) === hash;
+      if (!rigaScaduta && scaduti.has(chiave)) {
+        // La riga è cambiata: può tornare come nuovo annuncio.
+        scaduti.delete(chiave);
+        scadutiCambiati = true;
+      }
       const prezzoMancante =
         !esistente &&
         (/non indicato/i.test(riga.prezzo || "") || !(numeroIt(riga.prezzo) > 0));
@@ -2936,7 +3521,7 @@ async function eseguiImportExcel(env, trigger) {
       const linkKey = linkPerChiave(riga.link);
       const contenutoKey = contenutoExcel(riga);
       let motivoDuplicato = "";
-      if (!prezzoMancante) {
+      if (!prezzoMancante && !rigaScaduta) {
         const rigaDuplicata =
           (linkKey && vistiLink.get(linkKey)) ||
           vistiContenuto.get(contenutoKey) ||
@@ -2960,6 +3545,7 @@ async function eseguiImportExcel(env, trigger) {
       }
       const duplicato = Boolean(motivoDuplicato);
       const daElaborare =
+        !rigaScaduta &&
         !prezzoMancante &&
         !duplicato &&
         (!esistente ||
@@ -2974,6 +3560,7 @@ async function eseguiImportExcel(env, trigger) {
         prezzoMancante,
         duplicato,
         motivoDuplicato,
+        scaduto: rigaScaduta,
       });
     }
 
@@ -3030,9 +3617,15 @@ async function eseguiImportExcel(env, trigger) {
     let invariati = 0;
     let saltati = 0;
     let duplicati = 0;
+    let righeScadute = 0;
 
     for (const lavoro of lavori) {
       const { riga, chiave, hash, esistente, daElaborare, prezzoMancante } = lavoro;
+
+      if (lavoro.scaduto) {
+        righeScadute += 1;
+        continue;
+      }
 
       if (prezzoMancante) {
         saltati += 1;
@@ -3117,7 +3710,9 @@ async function eseguiImportExcel(env, trigger) {
       if (esistente) {
         const modifiche = {};
         CAMPI_CONFRONTO.forEach((campo) => {
-          if (esistente[campo] !== dati[campo]) modifiche[campo] = dati[campo];
+          if (!stessoValore(esistente[campo], dati[campo])) {
+            modifiche[campo] = dati[campo];
+          }
         });
 
         const semantiche = Object.keys(modifiche).length > 0;
@@ -3158,11 +3753,36 @@ async function eseguiImportExcel(env, trigger) {
         },
         currentDocument: { exists: false },
       });
+      // Ogni nuovo annuncio dell'Excel viene annunciato anche in chat.
+      writes.push({
+        update: {
+          name: nomeDocumento(env, `chatMessages/${idCasuale()}`),
+          fields: toFields({
+            type: "listing",
+            event: "new",
+            text: riepilogoAnnuncioChat(completo, tipo),
+            listingId: nuovoId,
+            listingType: tipo,
+            listingTitle: completo.title || "",
+            senderId: "",
+            createdAt: adesso,
+          }),
+        },
+        currentDocument: { exists: false },
+      });
       esistenti.set(chiave, { ...completo, id: nuovoId, _tipo: tipo });
       creati += 1;
     }
 
     await fsCommit(env, writes);
+
+    if (scadutiCambiati) {
+      try {
+        await salvaScadutiExcel(env, scaduti);
+      } catch (errore) {
+        console.warn("Righe Excel scadute non aggiornate:", errore.message);
+      }
+    }
 
     // Una sola invalidazione per tutto il blocco dell'import, non una per riga.
     if (writes.length > 0) {
@@ -3174,6 +3794,7 @@ async function eseguiImportExcel(env, trigger) {
     stato.invariati = invariati;
     stato.saltati = saltati;
     stato.duplicati = duplicati;
+    stato.scaduti = righeScadute;
     stato.problemi = stato.problemi.slice(0, 40);
     stato.totaleExcel = esistenti.size;
     stato.durataMs = Date.now() - inizio;

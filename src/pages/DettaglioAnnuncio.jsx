@@ -12,7 +12,7 @@ import Recensioni, { ValutazioneSintetica } from "../components/Recensioni";
 import MappaAnnunci from "../components/MappaAnnunci";
 import useFavorites from "../hooks/useFavorites";
 import { caricaAnnunci } from "../services/annunciCache";
-import { PROPERTIES } from "../utils/helpers";
+import { PROPERTIES, offertaSenzaPosizione } from "../utils/helpers";
 import { tornaIndietro } from "../utils/navigazione";
 
 function Contenitore({ dentroPopup, children }) {
@@ -63,6 +63,12 @@ function DettaglioAnnuncio({
         }
 
         if (!attivo) return;
+
+        if (dati && offertaSenzaPosizione(dati)) {
+          setAnnuncio(null);
+          setErrore("Questo annuncio non indica una posizione.");
+          return;
+        }
 
         setErrore("");
 

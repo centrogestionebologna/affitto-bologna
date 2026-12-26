@@ -10,6 +10,7 @@ import {
   ZONE_MAPPA,
   classeBordoGenere,
   totaleMensile,
+  zoneAnnuncio,
 } from "../utils/helpers";
 import { posizioneVia, viaAnnuncio } from "../utils/vieBologna";
 import POLIGONI_ZONE from "../utils/zonePoligoni.json";
@@ -543,7 +544,8 @@ function MappaAnnunci({ annunci = [], tipo, singolo = false }) {
         prezzo.textContent = prezzoAnnuncio(a);
 
         const zonaTesto = document.createElement("span");
-        const luogo = posizione.via || a.zone || a.subzone || "Bologna";
+        const luogo =
+          posizione.via || zoneAnnuncio(a).join(" • ") || a.subzone || "Bologna";
         zonaTesto.textContent = `📍 ${luogo}`;
 
         const link = document.createElement("button");
@@ -613,7 +615,10 @@ function MappaAnnunci({ annunci = [], tipo, singolo = false }) {
                         <strong>{a.title || "Annuncio"}</strong>
                         <span>{prezzoAnnuncio(a)}</span>
                         <span>
-                          📍 {a.subzone || a.zone || "Zona non indicata"}
+                          📍
+                          {a.subzone ||
+                            zoneAnnuncio(a).join(" • ") ||
+                            "Zona non indicata"}
                         </span>
                       </button>
                     </li>

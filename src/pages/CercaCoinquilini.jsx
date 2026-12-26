@@ -7,7 +7,12 @@ import ListingCard from "../components/ListingCard.jsx";
 import AzioniAnnuncio from "../components/AzioniAnnuncio.jsx";
 import MappaAnnunci from "../components/MappaAnnunci";
 import useFavorites from "../hooks/useFavorites";
-import { FILTRI_INIZIALI, ROOMMATES, filtraEOrdina } from "../utils/helpers";
+import {
+  FILTRI_INIZIALI,
+  ROOMMATES,
+  filtraEOrdina,
+  offertaSenzaPosizione,
+} from "../utils/helpers";
 
 // La lista mostra pochi annunci alla volta; la mappa li riceve sempre tutti.
 const ANNUNCI_PER_PAGINA = 12;
@@ -27,7 +32,11 @@ function CercaCoinquilini() {
     const carica = async () => {
       try {
         const dati = await caricaAnnunci();
-        setAnnunci(dati.roommateAds.filter((a) => a.status === "active"));
+        setAnnunci(
+          dati.roommateAds.filter(
+            (a) => a.status === "active" && !offertaSenzaPosizione(a)
+          )
+        );
       } catch (error) {
         console.error(error);
         setErrore("Impossibile caricare gli annunci. Riprova tra poco.");

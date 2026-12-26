@@ -6,8 +6,10 @@ import {
   PROPERTIES,
   ROOMMATES,
   chiSono,
+  dataLeggibile,
   testoGenere,
   totaleMensile,
+  zoneAnnuncio,
 } from "../utils/helpers";
 
 export function StatoRiga({ a, tipo }) {
@@ -46,8 +48,12 @@ export function ListingInfo({ a, tipo, anteprima = false }) {
   const tipologie = a.propertyTypes?.length
     ? a.propertyTypes.join(", ")
     : a.propertyType;
-  const nuovoCerco = cerco && Boolean(a.selfInfo);
-  const righeChiSono = cerco ? chiSono(a) : [];
+  // Gli annunci automatici di ricerca non hanno un profilo "Chi sono":
+  // in quel caso mostrano i requisiti (occupazione, animali, fumo).
+  const profiloAssente =
+    cerco && a.selfInfo && !a.selfInfo.gender && !a.selfInfo.occupation;
+  const nuovoCerco = cerco && Boolean(a.selfInfo) && !profiloAssente;
+  const righeChiSono = nuovoCerco ? chiSono(a) : [];
 
   const speseQuantificate = Number(a.expensesAmount) > 0;
   const prezzo = cerco ? (
@@ -76,10 +82,11 @@ export function ListingInfo({ a, tipo, anteprima = false }) {
     </p>
   );
 
+  const zone = zoneAnnuncio(a).join(" • ");
   const posizione = (
     <p>
-      📍 {a.zone || a.subzone || "Posizione non indicata"}
-      {a.subzone && a.zone ? ` • ${a.subzone}` : ""}
+      📍 {zone || a.subzone || "Posizione non indicata"}
+      {a.subzone && zone ? ` • ${a.subzone}` : ""}
     </p>
   );
 
@@ -87,7 +94,7 @@ export function ListingInfo({ a, tipo, anteprima = false }) {
   const genere = genereTesto ? <p>{genereTesto}</p> : null;
 
   const dataTesto = a.availableFrom
-    ? `${cerco ? "Cerco da" : "Disponibile dal"} ${a.availableFrom}`
+    ? `${cerco ? "Cerco da" : "Disponibile dal"} ${dataLeggibile(a.availableFrom)}`
     : "";
   const durataTesto = a.durationPreference
     ? a.durationPreference === "Indifferente"
@@ -97,6 +104,12 @@ export function ListingInfo({ a, tipo, anteprima = false }) {
   const quando = [dataTesto, durataTesto].filter(Boolean).join(" • ");
 
   const deposito = a.deposit > 0 && <p>🔒 Deposito cauzionale: € {a.deposit}</p>;
+  const caparra =
+    a.caparra > 0 && (
+      <p>
+        🤝 {cerco ? "Caparra disponibile" : "Caparra"}: € {a.caparra}
+      </p>
+    );
 
   if (anteprima) {
     return (
@@ -109,6 +122,7 @@ export function ListingInfo({ a, tipo, anteprima = false }) {
           <p className="info__contatto-app">💬 Contattabile in app</p>
         )}
         {deposito}
+        {caparra}
         {posizione}
         {genere}
       </div>
@@ -130,6 +144,8 @@ export function ListingInfo({ a, tipo, anteprima = false }) {
       )}
 
       {deposito}
+
+      {caparra}
 
       {quando && <p>📅 {quando}</p>}
 

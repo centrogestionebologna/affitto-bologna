@@ -170,10 +170,32 @@ export const percorsoDettaglio = (tipo, id) =>
 export const intentoAnnuncio = (a) =>
   a?.roommateType === "cerco" ? "cerco" : "offro";
 
+// Zone di un annuncio: può averne più di una (zones), oppure una sola (zone).
+export const zoneAnnuncio = (a) => {
+  if (Array.isArray(a?.zones) && a.zones.length) {
+    return a.zones.filter(Boolean);
+  }
+  return a?.zone ? [a.zone] : [];
+};
+
+// Posizione di un annuncio: almeno una zona oppure una sottozona/via.
+export const haPosizione = (a) =>
+  zoneAnnuncio(a).length > 0 || Boolean(String(a?.subzone || "").trim());
+
+// Le offerte (posto letto o casa) senza posizione non vengono considerate.
+export const offertaSenzaPosizione = (a) =>
+  intentoAnnuncio(a) === "offro" && !haPosizione(a);
+
 export const generaPublicId = () =>
   Math.floor(1000 + Math.random() * 9000);
 
 export const secondi = (ts) => ts?.seconds ?? 0;
+
+// Data AAAA-MM-GG dal documento, scritta come GG/MM/AAAA per la lettura.
+export const dataLeggibile = (iso) => {
+  const m = String(iso || "").match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  return m ? `${m[3]}/${m[2]}/${m[1]}` : String(iso || "");
+};
 
 export const totaleMensile = (a) =>
   Number(a.monthlyPrice || 0) +
@@ -204,12 +226,17 @@ export function filtraEOrdina(lista, f) {
 
   const risultato = lista.filter((a) => {
     if (parole.length) {
-      const testo = [a.title, a.description, a.zone, a.subzone]
+      const testo = [
+        a.title,
+        a.description,
+        ...zoneAnnuncio(a),
+        a.subzone,
+      ]
         .map(normalizza)
         .join(" ");
       if (!parole.every((p) => testo.includes(p))) return false;
     }
-    if (f.zona && a.zone !== f.zona) return false;
+    if (f.zona && !zoneAnnuncio(a).includes(f.zona)) return false;
     if (f.genere && a.genderPreference !== f.genere) return false;
     if (f.occupazione && a.occupationPreference !== f.occupazione)
       return false;
@@ -257,7 +284,8 @@ export function punteggioSuggerimento(candidato, riferimenti) {
   return Math.max(
     ...riferimenti.map((r) => {
       let s = 0;
-      if (r.zone && candidato.zone === r.zone) s += 3;
+      const zoneCandidato = zoneAnnuncio(candidato);
+      if (zoneAnnuncio(r).some((z) => zoneCandidato.includes(z))) s += 3;
       const prezzo = Number(r.monthlyPrice) || 0;
       if (
         prezzo > 0 &&
@@ -322,8 +350,8 @@ export function riepilogoChat(a, tipo) {
   const cerco =
     (tipo === ROOMMATES || tipo === PROPERTIES) && a.roommateType === "cerco";
   const tipologia =
-    a.propertyTypes?.length > 1
-      ? `${a.propertyTypes.length} tipologie`
+    a.propertyTypes?.length > 0
+      ? a.propertyTypes.join(", ")
       : a.propertyType;
   const categoria = cerco
     ? casa
@@ -333,7 +361,7 @@ export function riepilogoChat(a, tipo) {
       ? "Offerta casa"
       : "Offerta posto coinquilino/a";
   const icona = cerco ? "🔎" : casa ? "🏠" : "👥";
-  const cosa = cerco ? categoria : `${categoria}: ${tipologia}`;
+  const cosa = tipologia ? `${categoria}: ${tipologia}` : categoria;
 
   const preferenza = String(a.genderPreference || "").trim();
   const soloGenere = /^solo\b/i.test(preferenza);
@@ -343,7 +371,8 @@ export function riepilogoChat(a, tipo) {
     soloGenere && genereEmoji ? `${cosa} ${genereEmoji} ${preferenza}` : cosa;
 
   const datiVia = viaAnnuncio(a);
-  const rigaZona = [a.zone || a.subzone, datiVia.via].filter(Boolean).join(" • ");
+  const zonaTesto = zoneAnnuncio(a).join(" • ");
+  const rigaZona = [zonaTesto || a.subzone, datiVia.via].filter(Boolean).join(" • ");
 
   let rigaPrezzo;
   if (cerco) {
@@ -357,7 +386,17 @@ export function riepilogoChat(a, tipo) {
     rigaPrezzo = `€ ${a.monthlyPrice}/mese`;
   }
 
-  return [`${icona} ${rigaTipologia}`, `📍 ${rigaZona || "Zona non indicata"}`, `💶 ${rigaPrezzo}`]
+  const rigaCaparra =
+    Number(a.caparra) > 0
+      ? `🤝 ${cerco ? "Caparra disponibile" : "Caparra"}: € ${a.caparra}`
+      : "";
+
+  return [
+    `${icona} ${rigaTipologia}`,
+    `📍 ${rigaZona || "Zona non indicata"}`,
+    `💶 ${rigaPrezzo}`,
+    rigaCaparra,
+  ]
     .filter(Boolean)
     .join("\n");
 }

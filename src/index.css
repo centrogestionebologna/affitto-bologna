@@ -2949,6 +2949,32 @@ button.menu-navigazione__voce {
   font-size: 0.8rem;
 }
 
+.selettore-zone {
+  margin: 4px 0 10px;
+}
+
+.selettore-zone__canvas {
+  width: 100%;
+  height: 420px;
+  border: 1px solid var(--bordo);
+  border-radius: var(--raggio);
+  overflow: hidden;
+  background: #dfe7e2;
+}
+
+.selettore-zone__aiuto {
+  margin: 6px 0 0;
+  font-size: 0.82rem;
+}
+
+.selettore-zone__scelte {
+  margin-top: 8px;
+}
+
+.leaflet-interactive.zona-mappa {
+  cursor: pointer;
+}
+
 .mappa-admin__canvas {
   width: 100%;
   height: 520px;
