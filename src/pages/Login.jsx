@@ -100,7 +100,7 @@ function Login() {
     <AnteprimaChat
       onAccedi={loginGoogle}
       onAccediEmail={loginEmail}
-      onOspite={() => navigate("/chat")}
+      onOspite={() => navigate("/casa")}
       caricamento={caricamento}
       errore={errore}
       iscritti={iscritti}

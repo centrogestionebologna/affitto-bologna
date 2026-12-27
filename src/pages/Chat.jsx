@@ -26,6 +26,7 @@ import { ricordaAnnuncioOspiteLocale } from "../services/ospiti";
 import { caricaAnnunci } from "../services/annunciCache";
 import {
   ROOMMATES,
+  etichettaAnnuncioChat,
   messaggioAnnuncio,
   nomePubblico,
   secondi,
@@ -900,7 +901,8 @@ useEffect(() => {
                 <div className="chat__annuncio">
                   <span className="chat__annuncio-tag">
                     {m.listingType === ROOMMATES ? "👥" : "🏠"}{" "}
-                    {m.event === "reactivated" ? "Di nuovo disponibile" : "Nuovo annuncio"}
+                    {etichettaAnnuncioChat(m, catalogo)}
+                    {m.event === "reactivated" ? " · Di nuovo disponibile" : ""}
                   </span>
                   <span className="chat__annuncio-testo" style={{ whiteSpace: "pre-line" }}>
                     {testoAnnuncioChat(m, catalogo)}

@@ -108,49 +108,6 @@ service cloud.firestore {
         && request.time < resource.data.createdAt + duration.value(10, 'm');
     }
 
-    // Messaggio scritto senza account: resta anonimo e non può contenere
-    // un nome o un id di un utente registrato.
-    function messaggioOspiteValido() {
-      return request.auth == null
-        && request.resource.data.type == 'user'
-        && request.resource.data.guest == true
-        && request.resource.data.senderId == ''
-        && request.resource.data.senderName == ''
-        && request.resource.data.get('senderRole', 'user') == 'user'
-        && request.resource.data.text is string
-        && request.resource.data.text.size() > 0
-        && request.resource.data.text.size() <= 1000
-        && chatAperta();
-    }
-
-    // Messaggio di servizio per un annuncio appena creato da un ospite:
-    // deve puntare a un annuncio ospite realmente esistente.
-    function annuncioOspiteInChat() {
-      let d = request.resource.data;
-      return request.auth == null
-        && d.keys().hasOnly([
-          'type', 'event', 'text', 'listingId', 'listingType', 'listingTitle',
-          'senderId', 'createdAt'
-        ])
-        && d.type == 'listing'
-        && d.event == 'new'
-        && d.senderId == ''
-        && d.text is string
-        && d.text.size() > 0
-        && d.text.size() <= 1000
-        && d.listingId is string
-        && d.listingTitle is string
-        && d.createdAt == request.time
-        && (
-          (d.listingType == 'properties'
-            && exists(/databases/$(database)/documents/properties/$(d.listingId))
-            && get(/databases/$(database)/documents/properties/$(d.listingId)).data.get('guest', false) == true)
-          || (d.listingType == 'roommateAds'
-            && exists(/databases/$(database)/documents/roommateAds/$(d.listingId))
-            && get(/databases/$(database)/documents/roommateAds/$(d.listingId)).data.get('guest', false) == true)
-        );
-    }
-
     match /users/{uid} {
       allow read: if signed();
       allow create: if signed() && request.auth.uid == uid
@@ -272,12 +229,10 @@ service cloud.firestore {
     }
 
     match /chatMessages/{id} {
-      // Chi non è registrato può leggere solo un'anteprima (ultimi 30 messaggi)
-      allow get: if signed();
-      allow list: if signed() || request.query.limit <= 30;
+      // La chat è riservata agli utenti registrati.
+      allow get, list: if signed();
 
-      allow create: if (
-        attivo()
+      allow create: if attivo()
         && request.resource.data.senderId == request.auth.uid
         && request.resource.data.get('guest', false) == false
         && (
@@ -288,10 +243,7 @@ service cloud.firestore {
               && request.resource.data.text.size() <= 1000
               && me().get('chatMuted', false) == false
               && chatAperta())
-        )
-      )
-      || messaggioOspiteValido()
-      || annuncioOspiteInChat();
+        );
 
       allow delete: if signed()
         && (isAdmin() || resource.data.senderId == request.auth.uid);
@@ -318,28 +270,14 @@ service cloud.firestore {
       allow list: if signed()
         && (resource.data.authorId == request.auth.uid || isAdmin());
 
-      allow create: if (
-        (
-          request.auth == null
-          && request.resource.data.authorId == ''
-          && request.resource.data.authorIsGuest == true
-          && request.resource.data.messageId == messageId
-          && request.resource.data.contacts is list
-          && request.resource.data.contacts.size() > 0
-          && getAfter(/databases/$(database)/documents/chatMessages/$(messageId)).data.senderId == ''
-          && getAfter(/databases/$(database)/documents/chatMessages/$(messageId)).data.hasContact == true
-        )
-        || (
-          signed()
-          && request.resource.data.authorId == request.auth.uid
-          && request.resource.data.authorIsGuest == false
-          && request.resource.data.messageId == messageId
-          && request.resource.data.contacts is list
-          && request.resource.data.contacts.size() > 0
-          && getAfter(/databases/$(database)/documents/chatMessages/$(messageId)).data.senderId == request.auth.uid
-          && getAfter(/databases/$(database)/documents/chatMessages/$(messageId)).data.hasContact == true
-        )
-      );
+      allow create: if signed()
+        && request.resource.data.authorId == request.auth.uid
+        && request.resource.data.authorIsGuest == false
+        && request.resource.data.messageId == messageId
+        && request.resource.data.contacts is list
+        && request.resource.data.contacts.size() > 0
+        && getAfter(/databases/$(database)/documents/chatMessages/$(messageId)).data.senderId == request.auth.uid
+        && getAfter(/databases/$(database)/documents/chatMessages/$(messageId)).data.hasContact == true;
 
       allow delete: if signed()
         && (isAdmin() || resource.data.authorId == request.auth.uid);
@@ -349,39 +287,23 @@ service cloud.firestore {
     match /chatLinks/{messageId} {
       allow get: if signed();
       allow list: if isAdmin();
-      allow create: if (
-        (
-          request.auth == null
-          && request.resource.data.authorId == ''
-          && request.resource.data.authorIsGuest == true
-          && request.resource.data.messageId == messageId
-          && request.resource.data.links is list
-          && request.resource.data.links.size() > 0
-          && request.resource.data.links.size() <= 5
-          && getAfter(/databases/$(database)/documents/chatMessages/$(messageId)).data.senderId == ''
-          && getAfter(/databases/$(database)/documents/chatMessages/$(messageId)).data.hasLink == true
-        )
-        || (
-          signed()
-          && request.resource.data.authorId == request.auth.uid
-          && request.resource.data.authorIsGuest == false
-          && request.resource.data.messageId == messageId
-          && request.resource.data.links is list
-          && request.resource.data.links.size() > 0
-          && request.resource.data.links.size() <= 5
-          && getAfter(/databases/$(database)/documents/chatMessages/$(messageId)).data.senderId == request.auth.uid
-          && getAfter(/databases/$(database)/documents/chatMessages/$(messageId)).data.hasLink == true
-        )
-      );
+      allow create: if signed()
+        && request.resource.data.authorId == request.auth.uid
+        && request.resource.data.authorIsGuest == false
+        && request.resource.data.messageId == messageId
+        && request.resource.data.links is list
+        && request.resource.data.links.size() > 0
+        && request.resource.data.links.size() <= 5
+        && getAfter(/databases/$(database)/documents/chatMessages/$(messageId)).data.senderId == request.auth.uid
+        && getAfter(/databases/$(database)/documents/chatMessages/$(messageId)).data.hasLink == true;
 
       allow delete: if signed()
         && (isAdmin() || resource.data.authorId == request.auth.uid);
     }
 
-    // Messaggi fissati: anteprima pubblica limitata a 5, gestione solo admin
+    // Messaggi fissati: visibili solo agli utenti registrati, gestione admin.
     match /chatPins/{pinId} {
-      allow get: if signed();
-      allow list: if signed() || request.query.limit <= 5;
+      allow get, list: if signed();
       allow create, update, delete: if isAdmin();
     }
 

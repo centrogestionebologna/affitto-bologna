@@ -90,7 +90,7 @@ function AppAutenticata() {
 }
 
 // Pagina pubblica per gli ospiti: barra in alto con il nome del sito e
-// barra in basso con il menu (Chat, Casa, Coinquilini, Accedi).
+// barra in basso con il menu (Casa, Coinquilini, Accedi).
 function PaginaPubblica({ children }) {
   return (
     <>
@@ -110,8 +110,8 @@ function PaginaPubblica({ children }) {
   );
 }
 
-// Area pubblica: gli ospiti possono vedere casa, coinquilini e chat,
-// poi vengono invitati a registrarsi per contattare e vedere i link.
+// Area pubblica: gli ospiti possono vedere casa e coinquilini, poi vengono
+// invitati a registrarsi per contattare, salvare e usare la chat.
 function AppPubblica() {
   return (
     <Routes>
@@ -129,24 +129,7 @@ function AppPubblica() {
         path="/coinquilino/:id"
         element={<PaginaPubblica><DettaglioAnnuncio tipo={ROOMMATES} /></PaginaPubblica>}
       />
-      <Route
-        path="/chat"
-        element={
-          <>
-            <header className="topbar">
-              <Link to="/" className="brand">
-                Affitto Bologna
-              </Link>
-              <div className="topbar__destra">
-                <Link to="/" className="topbar__accesso">
-                  Accedi
-                </Link>
-              </div>
-            </header>
-            <Chat />
-          </>
-        }
-      />
+      <Route path="/chat" element={<Navigate to="/" replace />} />
       {/* Pagina di accesso ai profili di prova: esiste solo con
           VITE_TEST_LOGIN=true al momento del build. */}
       {TEST_LOGIN && <Route path="/accesso-test" element={<AccessoTest />} />}

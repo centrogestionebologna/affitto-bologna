@@ -25,7 +25,6 @@ const VOCI = [
 
 // Menu ridotto per chi non ha un account.
 const VOCI_OSPITE = [
-  { to: "/chat", icona: "💬", label: "Chat" },
   { to: "/casa", icona: "🏠", label: "Casa" },
   { to: "/coinquilini", icona: "👥", label: "Coinquilini" },
   { to: "/", icona: "🔑", label: "Accedi" },
@@ -178,6 +177,7 @@ export function MenuNavigazione({ className = "" }) {
 function Navbar() {
   const location = useLocation();
   const navigate = useNavigate();
+  const utente = auth.currentUser;
 
   // Nella chat la barra viene generata direttamente da Chat.jsx,
   // perché contiene anche il vero campo per inviare i messaggi.
@@ -187,15 +187,17 @@ function Navbar() {
 
   return (
     <div className="barra-chat-globale">
-      <button
-        type="button"
-        className="barra-chat-globale__apri"
-        onClick={() => navigate("/chat")}
-        aria-label="Apri la chat"
-      >
-        <span aria-hidden="true">💬</span>
-        <span>Clicca qui per scrivere nella chat</span>
-      </button>
+      {utente && (
+        <button
+          type="button"
+          className="barra-chat-globale__apri"
+          onClick={() => navigate("/chat")}
+          aria-label="Apri la chat"
+        >
+          <span aria-hidden="true">💬</span>
+          <span>Clicca qui per scrivere nella chat</span>
+        </button>
+      )}
 
       <MenuNavigazione />
     </div>

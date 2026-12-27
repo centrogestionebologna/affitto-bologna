@@ -273,13 +273,6 @@ function MappaAnnunci({ annunci = [], tipo, singolo = false }) {
   });
   const [senzaAperto, setSenzaAperto] = useState(false);
   const [annuncioAperto, setAnnuncioAperto] = useState(null);
-  const [posizioniCiviche, setPosizioniCiviche] = useState(() =>
-    Object.fromEntries(CACHE_POSIZIONI_CIVICHE)
-  );
-  const posizioniCivicheRef = useRef(posizioniCiviche);
-  useEffect(() => {
-    posizioniCivicheRef.current = posizioniCiviche;
-  }, [posizioniCiviche]);
 
   const indirizziCivici = useMemo(() => {
     const indirizzi = new Set();
@@ -289,6 +282,17 @@ function MappaAnnunci({ annunci = [], tipo, singolo = false }) {
     });
     return [...indirizzi];
   }, [annunci]);
+
+  const [posizioniCiviche, setPosizioniCiviche] = useState(() =>
+    Object.fromEntries(CACHE_POSIZIONI_CIVICHE)
+  );
+  const [posizioniPronte, setPosizioniPronte] = useState(
+    () => indirizziCivici.length === 0
+  );
+  const posizioniCivicheRef = useRef(posizioniCiviche);
+  useEffect(() => {
+    posizioniCivicheRef.current = posizioniCiviche;
+  }, [posizioniCiviche]);
 
   useEffect(() => {
     if (indirizziCivici.length === 0) return undefined;
@@ -343,6 +347,7 @@ function MappaAnnunci({ annunci = [], tipo, singolo = false }) {
           ...daAggiornare,
         }));
       }
+      setPosizioniPronte(true);
     })();
 
     return () => {
@@ -512,62 +517,36 @@ function MappaAnnunci({ annunci = [], tipo, singolo = false }) {
 
   useEffect(() => {
     const gruppo = gruppoRef.current;
-    if (!gruppo) return;
+    if (!gruppo || !posizioniPronte) return;
 
     gruppo.clearLayers();
 
-    // Raggruppa i pin che cadono nello stesso punto (stessa via o stessa
-    // zona): vengono accostati orizzontalmente invece di sovrapporsi.
-    const perPunto = new Map();
-    posizionate.forEach(({ annuncio: a, posizione }) => {
-      if (!posizione) return;
-      // Raggruppa anche i punti molto vicini, non solo quelli identici:
-      // evita che i pin si sovrappongano quando più annunci cadono nella
-      // stessa zona o via.
-      const chiave = `${posizione.lat.toFixed(4)},${posizione.lng.toFixed(4)}`;
-      if (!perPunto.has(chiave)) perPunto.set(chiave, []);
-      perPunto.get(chiave).push({ a, posizione });
-    });
+    const emoji = tipo === ROOMMATES ? "👥" : "🏠";
+    const classiPer = (a) =>
+      [
+        "mappa-pin",
+        tipo === ROOMMATES ? "mappa-pin--coinq" : "mappa-pin--casa",
+        classeBordoGenere(a.genderPreference),
+      ]
+        .filter(Boolean)
+        .join(" ");
 
-    perPunto.forEach((lista) => {
-      const totale = lista.length;
-      lista.forEach(({ a, posizione }, i) => {
-        const riga = Math.floor(i / 5);
-        const colonna = i % 5;
-        const inRiga = Math.min(5, totale - riga * 5);
-        const offsetX = (colonna - (inRiga - 1) / 2) * 30;
-        const offsetY = -riga * 30;
+    // Costruisce il contenuto del popup per un singolo annuncio.
+    const contenutoPopup = ({ a, posizione }) => {
+      const titolo = document.createElement("strong");
+      titolo.textContent = a.title || "Annuncio";
 
-        const classiPin = [
-          "mappa-pin",
-          tipo === ROOMMATES ? "mappa-pin--coinq" : "mappa-pin--casa",
-          classeBordoGenere(a.genderPreference),
-        ]
-          .filter(Boolean)
-          .join(" ");
+      const prezzo = document.createElement("span");
+      prezzo.textContent = prezzoAnnuncio(a);
 
-        const icona = L.divIcon({
-          className: "mappa-pin-wrap",
-          html: `<span class="${classiPin}">${tipo === ROOMMATES ? "👥" : "🏠"}</span>`,
-          iconSize: [36, 36],
-          iconAnchor: [18 - offsetX, 18 - offsetY],
-          popupAnchor: [0, -18],
-        });
+      const zonaTesto = document.createElement("span");
+      const luogo =
+        posizione.via || zoneAnnuncio(a).join(" • ") || a.subzone || "Bologna";
+      zonaTesto.textContent = `📍 ${luogo}`;
 
-        const popup = document.createElement("div");
-        popup.className = "mappa-popup";
+      const nodi = [titolo, prezzo, zonaTesto];
 
-        const titolo = document.createElement("strong");
-        titolo.textContent = a.title || "Annuncio";
-
-        const prezzo = document.createElement("span");
-        prezzo.textContent = prezzoAnnuncio(a);
-
-        const zonaTesto = document.createElement("span");
-        const luogo =
-          posizione.via || zoneAnnuncio(a).join(" • ") || a.subzone || "Bologna";
-        zonaTesto.textContent = `📍 ${luogo}`;
-
+      if (!singolo) {
         const link = document.createElement("button");
         link.type = "button";
         link.className = "mappa-popup__apri";
@@ -578,19 +557,84 @@ function MappaAnnunci({ annunci = [], tipo, singolo = false }) {
           setAnnuncioAperto({ tipo, id: a.id });
           if (mappaRef.current) mappaRef.current.closePopup();
         });
+        nodi.push(link);
+      }
 
-        if (singolo) {
-          popup.append(titolo, prezzo, zonaTesto);
-        } else {
-          popup.append(titolo, prezzo, zonaTesto, link);
-        }
+      return nodi;
+    };
 
-        L.marker([posizione.lat, posizione.lng], { icon: icona })
-          .bindPopup(popup)
-          .addTo(gruppo);
-      });
+    // Raggruppa i pin che cadono nello stesso punto (stessa via o zona).
+    const perPunto = new Map();
+    posizionate.forEach(({ annuncio: a, posizione }) => {
+      if (!posizione) return;
+      const chiave = `${posizione.lat.toFixed(4)},${posizione.lng.toFixed(4)}`;
+      if (!perPunto.has(chiave)) perPunto.set(chiave, []);
+      perPunto.get(chiave).push({ a, posizione });
     });
-  }, [posizionate, tipo, singolo]);
+
+    perPunto.forEach((lista) => {
+      const totale = lista.length;
+      const lat = lista.reduce((somma, voce) => somma + voce.posizione.lat, 0) / totale;
+      const lng = lista.reduce((somma, voce) => somma + voce.posizione.lng, 0) / totale;
+
+      let icona;
+
+      if (totale === 1) {
+        icona = L.divIcon({
+          className: "mappa-pin-wrap",
+          html: `<span class="${classiPer(lista[0].a)}">${emoji}</span>`,
+          iconSize: [36, 36],
+          iconAnchor: [18, 18],
+          popupAnchor: [0, -18],
+        });
+      } else {
+        // Più annunci nello stesso punto: fino a tre monete impilate.
+        // Il numero totale compare nel badge quando gli annunci sono di più.
+        const visibili = lista.slice(0, 3);
+        const monete = visibili
+          .map(({ a }, i) => {
+            const offset = (visibili.length - 1 - i) * 7;
+            return `<span class="${classiPer(a)} mappa-pin-stack__moneta" style="left:${offset}px;top:${offset}px;z-index:${i + 1}">${emoji}</span>`;
+          })
+          .join("");
+        const badge =
+          totale > 3
+            ? `<span class="mappa-pin-stack__badge">${totale}</span>`
+            : "";
+
+        icona = L.divIcon({
+          className: "mappa-pin-wrap",
+          html: `<span class="mappa-pin-stack">${monete}${badge}</span>`,
+          iconSize: [48, 48],
+          iconAnchor: [24, 24],
+          popupAnchor: [0, -20],
+        });
+      }
+
+      const popup = document.createElement("div");
+      popup.className = "mappa-popup";
+
+      if (totale === 1) {
+        popup.append(...contenutoPopup(lista[0]));
+      } else {
+        const titolo = document.createElement("strong");
+        titolo.textContent = `${totale} annunci in questo punto`;
+
+        const elenco = document.createElement("div");
+        elenco.className = "mappa-popup__lista";
+        lista.forEach((voce) => {
+          const riga = document.createElement("div");
+          riga.className = "mappa-popup__voce";
+          riga.append(...contenutoPopup(voce));
+          elenco.append(riga);
+        });
+
+        popup.append(titolo, elenco);
+      }
+
+      L.marker([lat, lng], { icon: icona }).bindPopup(popup).addTo(gruppo);
+    });
+  }, [posizionate, tipo, singolo, posizioniPronte]);
 
   return (
     <div className="mappa-pubblica">

@@ -7,9 +7,13 @@ import {
   query,
 } from "firebase/firestore";
 
-import { db } from "../firebase";
+import { auth, db } from "../firebase";
 import { caricaAnnunci } from "../services/annunciCache";
-import { messaggioAnnuncio, testoAnnuncioChat } from "../utils/helpers";
+import {
+  etichettaAnnuncioChat,
+  messaggioAnnuncio,
+  testoAnnuncioChat,
+} from "../utils/helpers";
 
 const COLORI = ["#1f7a8c", "#7b4fa3", "#2d7d46", "#b0356a", "#3a5fb0", "#a0701a"];
 
@@ -120,6 +124,10 @@ function AnteprimaChat({
   }, []);
 
   useEffect(() => {
+    // La chat è solo per gli utenti registrati: agli ospiti l'anteprima
+    // mostra soltanto messaggi di esempio.
+    if (!auth.currentUser) return undefined;
+
     const annullaMessaggi = onSnapshot(
       query(
         collection(db, "chatMessages"),
@@ -250,9 +258,10 @@ function AnteprimaChat({
                     <div className="chat__annuncio">
                       <span className="chat__annuncio-tag">
                         {m.listingType === "roommateAds" ? "👥" : "🏠"}{" "}
+                        {etichettaAnnuncioChat(m, catalogo)}
                         {m.event === "reactivated"
-                          ? "Di nuovo disponibile"
-                          : "Nuovo annuncio"}
+                          ? " · Di nuovo disponibile"
+                          : ""}
                       </span>
                       <span className="chat__annuncio-testo" style={{ whiteSpace: "pre-line" }}>
                         {testoAnnuncioChat(m, catalogo)}
@@ -321,8 +330,8 @@ function AnteprimaChat({
           </div>
 
           <p className="gruppo-sheet__info">
-            Accedi per contattare, salvare i preferiti e pubblicare annunci.
-            Come ospite puoi vedere case e coinquilini e scrivere in chat.
+            Accedi per contattare, salvare i preferiti, pubblicare annunci e
+            usare la chat. Come ospite puoi vedere case e coinquilini.
           </p>
 
           {typeof iscritti === "number" && (
@@ -447,14 +456,13 @@ function AnteprimaChat({
               onClick={onOspite}
               disabled={caricamento}
             >
-              Entra in chat come ospite
+              Visita come ospite
             </button>
           )}
 
           <p className="gruppo-sheet__nota">
-            Come ospite puoi vedere case e coinquilini e scrivere in chat, ma
-            il tuo nome non sarà visibile. Contatti e link sono visibili solo
-            agli utenti registrati.
+            Come ospite puoi vedere case e coinquilini. La chat, i contatti e i
+            link sono visibili solo agli utenti registrati.
           </p>
         </section>
       </div>

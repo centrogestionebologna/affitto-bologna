@@ -452,6 +452,24 @@ export function testoAnnuncioChat(messaggio, catalogo = []) {
   return `${casa ? "🏠" : "👥"} ${testo}`;
 }
 
+// Etichetta chiara per i messaggi della chat che pubblicano un annuncio.
+export function etichettaAnnuncioChat(messaggio, catalogo = []) {
+  const tipo =
+    messaggio?.listingType === ROOMMATES ? ROOMMATES : PROPERTIES;
+  const annuncio = messaggio?.listingId
+    ? catalogo.find((a) => a.id === messaggio.listingId)
+    : null;
+
+  const cerco = annuncio
+    ? annuncio.roommateType === "cerco"
+    : /^\s*(?:🔎|cerco\b|ricerca\b)/i.test(String(messaggio?.text || ""));
+
+  if (tipo === ROOMMATES) {
+    return cerco ? "Cerco posto coinquilini" : "Offerta posto coinquilini";
+  }
+  return cerco ? "Cerco casa" : "Offerta casa";
+}
+
 export function messaggioAnnuncio(messaggio) {
   return (
     messaggio?.type === "listing" ||

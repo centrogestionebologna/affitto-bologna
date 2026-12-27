@@ -2170,6 +2170,10 @@ html.chat-attiva body {
 }
 
 /* Menu per gli utenti non registrati */
+.menu-navigazione--ospite {
+  margin-left: auto;
+}
+
 .menu-navigazione--ospite .menu-navigazione__pannello {
   width: min(340px, calc(100vw - 20px));
 }
@@ -3075,6 +3079,36 @@ button.menu-navigazione__voce {
   background: #ec4899;
 }
 
+.mappa-pin-stack {
+  position: relative;
+  display: block;
+  width: 48px;
+  height: 48px;
+}
+
+.mappa-pin-stack__moneta {
+  position: absolute;
+}
+
+.mappa-pin-stack__badge {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 5px;
+  border: 2px solid #fff;
+  border-radius: 999px;
+  background: #1f2937;
+  color: #fff;
+  font: 700 0.68rem/1 var(--font-testo);
+  box-shadow: 0 2px 5px rgba(0, 0, 0, 0.3);
+}
+
 .mappa-popup {
   display: flex;
   flex-direction: column;
@@ -3087,6 +3121,28 @@ button.menu-navigazione__voce {
 .mappa-popup a {
   margin-top: 4px;
   font-weight: 600;
+}
+
+.mappa-popup__lista {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 220px;
+  margin-top: 4px;
+  overflow-y: auto;
+}
+
+.mappa-popup__voce {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-top: 6px;
+  border-top: 1px solid #eadfb8;
+}
+
+.mappa-popup__voce:first-child {
+  padding-top: 0;
+  border-top: 0;
 }
 
 .annuncio-popup {
