@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { deleteDoc, doc } from "firebase/firestore";
 
-import { caricaAnnunci } from "../services/annunciCache";
+import { caricaAnnunciTipo } from "../services/annunciCache";
 import { db } from "../firebase";
 import PageContainer from "../components/PageContainer";
 import ListingCard from "../components/ListingCard.jsx";
@@ -29,15 +29,25 @@ function Preferiti() {
 
     const carica = async () => {
       try {
-        // Gli annunci arrivano dalla cache del Worker: nessuna lettura
-        // Firestore per ogni preferito.
-        const dati = await caricaAnnunci();
+        // Carica dal Worker solo i tipi presenti tra i preferiti.
+        const tipiNecessari = [
+          ...new Set(
+            favDocs.map((fav) =>
+              fav.listingType === ROOMMATES ? ROOMMATES : PROPERTIES
+            )
+          ),
+        ];
+        const elenchi = await Promise.all(
+          tipiNecessari.map(async (tipo) => ({
+            tipo,
+            lista: await caricaAnnunciTipo(tipo),
+          }))
+        );
         const indice = new Map();
-        dati.properties.forEach((a) => {
-          indice.set(`${PROPERTIES}/${a.id}`, { tipo: PROPERTIES, annuncio: a });
-        });
-        dati.roommateAds.forEach((a) => {
-          indice.set(`${ROOMMATES}/${a.id}`, { tipo: ROOMMATES, annuncio: a });
+        elenchi.forEach(({ tipo, lista }) => {
+          lista.forEach((a) => {
+            indice.set(`${tipo}/${a.id}`, { tipo, annuncio: a });
+          });
         });
 
         const risultati = favDocs.map((fav) => {

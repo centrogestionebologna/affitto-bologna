@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 
 import { auth } from "../firebase";
-import { caricaAnnunci } from "../services/annunciCache";
+import { caricaAnnunciTipo } from "../services/annunciCache";
 import ListingCard from "./ListingCard";
 import {
   PROPERTIES,
@@ -20,11 +20,11 @@ function Suggerimenti({ referenti = [], catalogo, esclusi = [], onApri }) {
     if (catalogo) return;
     let attivo = true;
 
-    caricaAnnunci()
-      .then((dati) => {
+    caricaAnnunciTipo(PROPERTIES)
+      .then((lista) => {
         if (attivo) {
           setCaricati(
-            dati.properties.filter(
+            lista.filter(
               (a) => a.status === "active" && !offertaSenzaPosizione(a)
             )
           );

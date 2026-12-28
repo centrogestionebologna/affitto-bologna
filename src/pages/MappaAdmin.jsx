@@ -684,7 +684,10 @@ function MappaAdmin() {
       });
 
       await batch.commit();
-      await invalidaCacheAnnunci();
+      await invalidaCacheAnnunci(
+        [{ tipo, id: listingRef.id }],
+        "nuovo annuncio mappa"
+      );
 
       // Ogni annuncio creato viene annunciato anche in chat.
       await pubblicaInChat({ id: listingRef.id, ...dati }, tipo, "new");

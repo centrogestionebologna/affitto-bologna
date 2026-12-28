@@ -188,7 +188,8 @@ export function ListingInfo({ a, tipo, anteprima = false }) {
 function ListingCard({ annuncio: a, tipo, compatta = false, children, onApri }) {
   const [aperto, setAperto] = useState(false);
   const apri = () => (onApri ? onApri(a) : setAperto(true));
-  const foto = a.photos?.[0];
+  const foto = a.foto || a.photos?.[0] || "";
+  const fotoN = Number(a.fotoN) || a.photos?.length || 0;
 
   return (
     <>
@@ -205,8 +206,8 @@ function ListingCard({ annuncio: a, tipo, compatta = false, children, onApri }) 
         {foto && (
           <div className="card__foto">
             <img src={foto} alt={a.title} loading="lazy" />
-            {a.photos.length > 1 && (
-              <span className="card__conteggio">📷 {a.photos.length}</span>
+            {fotoN > 1 && (
+              <span className="card__conteggio">📷 {fotoN}</span>
             )}
           </div>
         )}

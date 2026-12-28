@@ -23,7 +23,10 @@ import { registraAccesso } from "../services/statistiche";
 import { archiviaEdEliminaMessaggio } from "../services/chat";
 import { pubblicaAnnuncioDaMessaggio } from "../services/sincronia";
 import { ricordaAnnuncioOspiteLocale } from "../services/ospiti";
-import { caricaAnnunci } from "../services/annunciCache";
+import {
+  caricaAnnunci,
+  segnaCacheDaRicaricare,
+} from "../services/annunciCache";
 import {
   ROOMMATES,
   etichettaAnnuncioChat,
@@ -355,8 +358,12 @@ const [indiceFissato, setIndiceFissato] = useState(0);
       // Ogni messaggio viene esaminato dall'AI: se è un annuncio viene
       // pubblicato tra gli annunci del sistema. L'invio non dipende da questo.
       pubblicaAnnuncioDaMessaggio(messaggioRef.id)
-        .then((risultato) => {
-          if (risultato?.pubblicato && risultato.guest && risultato.token) {
+        .then(async (risultato) => {
+          if (!risultato?.pubblicato) return;
+          // Il Worker ha gia aggiornato la cache: allinea il browser al
+          // prossimo caricamento di liste e mappa.
+          await segnaCacheDaRicaricare([risultato.listingType]);
+          if (risultato.guest && risultato.token) {
             ricordaAnnuncioOspiteLocale({
               id: risultato.listingId,
               tipo: risultato.listingType,

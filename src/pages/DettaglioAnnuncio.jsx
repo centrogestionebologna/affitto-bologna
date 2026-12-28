@@ -11,7 +11,7 @@ import Suggerimenti from "../components/Suggerimenti";
 import Recensioni, { ValutazioneSintetica } from "../components/Recensioni";
 import MappaAnnunci from "../components/MappaAnnunci";
 import useFavorites from "../hooks/useFavorites";
-import { caricaAnnunci } from "../services/annunciCache";
+import { caricaDettaglioAnnuncio } from "../services/annunciCache";
 import { PROPERTIES, offertaSenzaPosizione } from "../utils/helpers";
 import { tornaIndietro } from "../utils/navigazione";
 
@@ -51,16 +51,8 @@ function DettaglioAnnuncio({
 
     const carica = async () => {
       try {
-        // L'annuncio arriva dalla cache del Worker: nessuna lettura Firestore
-        // per gli ospiti e una sola lettura singola solo come ripiego.
-        const cache = await caricaAnnunci();
-        const lista = tipo === PROPERTIES ? cache.properties : cache.roommateAds;
-        let dati = lista.find((a) => a.id === id) || null;
-
-        if (!dati && utente) {
-          const snap = await getDoc(doc(db, tipo, id));
-          if (snap.exists()) dati = { id: snap.id, ...snap.data() };
-        }
+        // Il Worker legge solo questo annuncio (una lettura Firestore).
+        const dati = await caricaDettaglioAnnuncio(tipo, id);
 
         if (!attivo) return;
 

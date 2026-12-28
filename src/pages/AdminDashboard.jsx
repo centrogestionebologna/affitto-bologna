@@ -26,7 +26,7 @@ import { archiviaEdEliminaMessaggio } from "../services/chat";
 import { eliminaAnnuncioConChat } from "../services/sincronia";
 import {
   invalidaCacheAnnunci,
-  svuotaCacheLocaleAnnunci,
+  segnaCacheDaRicaricare,
 } from "../services/annunciCache";
 import { importaAnnunciExcel } from "../services/mappa";
 import { dataOggi } from "../services/statistiche";
@@ -653,7 +653,10 @@ function AnnunciAdmin({ utenti }) {
   const aggiorna = async (a, campi) => {
     try {
       await updateDoc(doc(db, a._tipo, a.id), campi);
-      await invalidaCacheAnnunci();
+      await invalidaCacheAnnunci(
+        [{ tipo: a._tipo, id: a.id }],
+        "admin annunci"
+      );
       const setter = a._tipo === PROPERTIES ? case_.setDati : coinq.setDati;
       setter((l) => l.map((x) => (x.id === a.id ? { ...x, ...campi } : x)));
     } catch (error) {
@@ -666,7 +669,7 @@ function AnnunciAdmin({ utenti }) {
     if (!window.confirm(`Eliminare definitivamente "${a.title}"?`)) return;
     try {
       await eliminaAnnuncioConChat(a.id, a._tipo);
-      svuotaCacheLocaleAnnunci();
+      await segnaCacheDaRicaricare([a._tipo]);
       const setter = a._tipo === PROPERTIES ? case_.setDati : coinq.setDati;
       setter((l) => l.filter((x) => x.id !== a.id));
     } catch (error) {
@@ -804,8 +807,8 @@ function ExcelAdmin() {
 
     try {
       const dati = await importaAnnunciExcel();
-      // Il Worker ha già invalidato la sua cache a fine import.
-      svuotaCacheLocaleAnnunci();
+      // Il Worker ha già aggiornato la sua cache a blocchi a fine import.
+      await segnaCacheDaRicaricare([PROPERTIES, ROOMMATES]);
       setStato(dati?.stato || null);
       setAnnunci(await caricaAnnunci());
       setFeedback("Controllo del foglio Excel completato.");
@@ -970,7 +973,10 @@ function Segnalazioni({ utenti }) {
   const sospendiAnnuncio = async (r) => {
     try {
       await updateDoc(doc(db, r.listingType, r.listingId), { status: "inactive" });
-      await invalidaCacheAnnunci();
+      await invalidaCacheAnnunci(
+        [{ tipo: r.listingType, id: r.listingId }],
+        "sospensione annuncio"
+      );
       await segna(r, "resolved");
       alert("Annuncio sospeso e segnalazione chiusa.");
     } catch (error) {
@@ -983,7 +989,7 @@ function Segnalazioni({ utenti }) {
     if (!window.confirm("Eliminare definitivamente l'annuncio segnalato?")) return;
     try {
       await eliminaAnnuncioConChat(r.listingId, r.listingType);
-      svuotaCacheLocaleAnnunci();
+      await segnaCacheDaRicaricare([r.listingType]);
       await segna(r, "resolved");
       alert("Annuncio eliminato e segnalazione chiusa.");
     } catch (error) {

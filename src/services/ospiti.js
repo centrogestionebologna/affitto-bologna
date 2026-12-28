@@ -13,7 +13,7 @@ import { generaPublicId, riepilogoChat } from "../utils/helpers";
 import { sincronizzaAnnuncioEliminato } from "./sincronia";
 import {
   invalidaCacheAnnunci,
-  svuotaCacheLocaleAnnunci,
+  segnaCacheDaRicaricare,
 } from "./annunciCache";
 
 // Un annuncio pubblicato come ospite si può eliminare per 10 minuti.
@@ -73,7 +73,11 @@ export async function creaAnnuncioOspite(tipo, dati) {
   });
 
   await batch.commit();
-  await invalidaCacheAnnunci();
+  await invalidaCacheAnnunci(
+    [{ tipo, id: listingRef.id }],
+    "nuovo annuncio ospite",
+    token
+  );
 
   // Ogni annuncio creato viene annunciato anche in chat.
   try {
@@ -136,8 +140,8 @@ export async function eliminaAnnuncioOspite(record) {
   );
 
   // I messaggi in chat collegati all'annuncio vengono tolti dalla chat.
-  svuotaCacheLocaleAnnunci();
   await sincronizzaAnnuncioEliminato(record.id, record.tipo);
+  await segnaCacheDaRicaricare([record.tipo]);
 }
 
 export function dimenticaAnnuncioOspite(id) {

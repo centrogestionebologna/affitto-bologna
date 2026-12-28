@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 
-import { caricaAnnunci } from "../services/annunciCache";
+import { caricaAnnunciTipo } from "../services/annunciCache";
 import PageContainer from "../components/PageContainer";
 import Filtri from "../components/Filtri.jsx";
 import ListingCard from "../components/ListingCard.jsx";
@@ -31,9 +31,9 @@ function CercaCoinquilini() {
   useEffect(() => {
     const carica = async () => {
       try {
-        const dati = await caricaAnnunci();
+        const lista = await caricaAnnunciTipo(ROOMMATES);
         setAnnunci(
-          dati.roommateAds.filter(
+          lista.filter(
             (a) => a.status === "active" && !offertaSenzaPosizione(a)
           )
         );

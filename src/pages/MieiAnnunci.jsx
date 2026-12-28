@@ -17,7 +17,7 @@ import AnnuncioForm from "../components/AnnuncioForm";
 import { decidiRichiesta, pubblicaInChat } from "../services/annunci";
 import {
   invalidaCacheAnnunci,
-  svuotaCacheLocaleAnnunci,
+  segnaCacheDaRicaricare,
 } from "../services/annunciCache";
 import { eliminaAnnuncioConChat } from "../services/sincronia";
 import {
@@ -137,7 +137,7 @@ function MieiAnnunci() {
 
     try {
       await eliminaAnnuncioConChat(id, tipo);
-      svuotaCacheLocaleAnnunci();
+      await segnaCacheDaRicaricare([tipo]);
       setFeedback("Annuncio eliminato.");
       ricarica();
     } catch (error) {
@@ -149,7 +149,10 @@ function MieiAnnunci() {
   const cambiaStato = async (annuncio, tipo, nuovoStato) => {
     try {
       await updateDoc(doc(db, tipo, annuncio.id), { status: nuovoStato });
-      await invalidaCacheAnnunci();
+      await invalidaCacheAnnunci(
+        [{ tipo, id: annuncio.id }],
+        "cambio stato annuncio"
+      );
       if (nuovoStato === "active") {
         await pubblicaInChat(annuncio, tipo, "reactivated");
       }

@@ -221,11 +221,13 @@ function AnnuncioForm({ tipo, roommateType, iniziale, ospite = false, onSaved, o
     try {
       if (ospite) {
         const record = await creaAnnuncioOspite(tipo, dati);
-        await invalidaCacheAnnunci();
         onSaved("Annuncio pubblicato!", record);
       } else if (modifica) {
         await updateDoc(doc(db, tipo, iniziale.id), dati);
-        await invalidaCacheAnnunci();
+        await invalidaCacheAnnunci(
+          [{ tipo, id: iniziale.id }],
+          "modifica annuncio"
+        );
         await notificaModificaAnnuncio(iniziale.id, tipo, dati.title);
         onSaved("Annuncio aggiornato!");
       } else {
@@ -241,7 +243,10 @@ function AnnuncioForm({ tipo, roommateType, iniziale, ospite = false, onSaved, o
           createdAt: serverTimestamp(),
         });
 
-        await invalidaCacheAnnunci();
+        await invalidaCacheAnnunci(
+          [{ tipo, id: ref.id }],
+          "nuovo annuncio"
+        );
         await pubblicaInChat(
           {
             id: ref.id,

@@ -720,7 +720,11 @@ async function pubblicaAnnuncioDaChat(env, messageId, senderId, guest) {
   }
 
   await fsCommit(env, writes);
-  await invalidaCacheAnnunci(env, "chat");
+  await registraModificheCacheAnnunci(
+    env,
+    [{ tipo, id: listingId, azione: "set", dati: completo }],
+    "chat"
+  );
   return {
     pubblicato: true,
     listingId,
@@ -1805,17 +1809,19 @@ async function fsLeggiDocumento(env, path) {
   return fromFields(documento.fields || {});
 }
 
-// Legge tutti i documenti di una collezione in blocchi (nessun tetto a 500).
-async function fsQueryTutti(env, collectionId, filtri = [], dimensioneBlocco = 300) {
+// Legge tutti i documenti di una collezione a pagine, usando un cursore sul
+// nome del documento: niente offset, quindi Firestore non rilegge le pagine
+// gia viste ad ogni pagina.
+async function fsQueryTutti(env, collectionId, filtri = [], dimensioneBlocco = 1000) {
   const tutti = [];
-  let scostamento = 0;
+  let ultimo = "";
 
   for (;;) {
     const token = await tokenFirestore(env);
     const structuredQuery = {
       from: [{ collectionId }],
+      orderBy: [{ field: { fieldPath: "__name__" }, direction: "ASCENDING" }],
       limit: dimensioneBlocco,
-      offset: scostamento,
     };
 
     if (filtri.length > 0) {
@@ -1833,6 +1839,12 @@ async function fsQueryTutti(env, collectionId, filtri = [], dimensioneBlocco = 3
       };
     }
 
+    if (ultimo) {
+      structuredQuery.startAt = {
+        values: [{ referenceValue: ultimo }],
+      };
+    }
+
     const risposta = await fetch(`${FIRESTORE_BASE}:runQuery`, {
       method: "POST",
       headers: {
@@ -1847,250 +1859,1089 @@ async function fsQueryTutti(env, collectionId, filtri = [], dimensioneBlocco = 3
     }
 
     const righe = await risposta.json();
-    const trovati = (Array.isArray(righe) ? righe : [])
-      .filter((riga) => riga.document)
-      .map((riga) => ({
-        id: riga.document.name.split("/").pop(),
-        ...fromFields(riga.document.fields || {}),
-      }));
+    const documenti = (Array.isArray(righe) ? righe : []).filter(
+      (riga) => riga.document
+    );
+    const trovati = documenti.map((riga) => ({
+      id: riga.document.name.split("/").pop(),
+      ...fromFields(riga.document.fields || {}),
+    }));
 
     tutti.push(...trovati);
     if (trovati.length < dimensioneBlocco) break;
-    scostamento += dimensioneBlocco;
+    ultimo = documenti[documenti.length - 1].document.name;
   }
 
   return tutti;
 }
 
 // ---------------------------------------------------------------------------
-// Cache degli annunci
+// Cache degli annunci a blocchi (aggiornamento incrementale)
 // ---------------------------------------------------------------------------
-// Gli annunci restano nella cache del Worker a lungo. La versione della
-// cache cambia solo quando un annuncio viene creato, modificato o eliminato:
-// finche la versione non cambia, liste e mappa non rileggono Firestore.
-// Con il binding KV ANNUNCI_KV la cache sta in Cloudflare KV; senza binding
-// usa due documenti Firestore privati (meta + parti dei dati).
-const CACHE_ANNUNCI_META = "cacheAnnunci/meta";
-const CACHE_ANNUNCI_DATO = "cacheAnnunci/dato";
-const CACHE_ANNUNCI_KV_META = "annunci:meta";
-const CACHE_ANNUNCI_KV_DATI = "annunci:dati";
-const CACHE_ANNUNCI_TTL_SECONDI = 60 * 60 * 24 * 60; // 60 giorni
-const CACHE_ANNUNCI_DIM_PARTE = 400000; // caratteri per parte (limite Firestore 1 MiB)
+// La cache vive in Firestore, in collezioni private non leggibili dal sito:
+//   cacheAnnunciV2/meta              revisione, generazioni, numero blocchi
+//   cacheAnnunciV2/b_<tipo>_<g>_<i>  un blocco di annunci (testi JSON)
+//   cacheAnnunciV2Mod/r<rev>         modifiche di una revisione (delta)
+// Ogni blocco contiene tre testi JSON con le voci compatte:
+//   dati     uso interno del Worker (Excel, pulizia, chat)
+//   pubblico annunci attivi per i visitatori (senza campi privati)
+//   privato  annunci per gli utenti registrati (con ownerId)
+// Una modifica riscrive un solo blocco e aggiunge il delta: il browser riceve
+// solo le voci cambiate. Le risposte complete sono anche nella Cache API.
+const CACHE_ANNUNCI_SCHEMA = 2;
+const CACHE_ANNUNCI_META_ID = "meta";
+const CACHE_ANNUNCI_RETENTION = 400; // revisioni di modifiche tenute per i delta
+const CACHE_ANNUNCI_MAX_DELTA = 200; // oltre questo numero si rimanda tutto
+const CACHE_ANNUNCI_CAPACITA_BLOCCO = 300; // voci per blocco prima di ribilanciare
+const CACHE_ANNUNCI_BLOCCHI_MAX = 64;
+const CACHE_ANNUNCI_BLOCCHI_INIZIALI = {
+  [COLLEZIONE_PROPERTIES]: 8,
+  [COLLEZIONE_ROOMMATES]: 16,
+};
+const CACHE_ANNUNCI_TIPI = [COLLEZIONE_PROPERTIES, COLLEZIONE_ROOMMATES];
 
-function usaKvAnnunci(env) {
-  const kv = env?.ANNUNCI_KV;
-  return Boolean(
-    kv && typeof kv.get === "function" && typeof kv.put === "function"
+// Voci compatte di un annuncio (array JSON). Le prime 30 sono uguali per
+// pubblico e privato; l'ultima e ownerId (null nella versione pubblica).
+const VOCI_ANNUNCIO = [
+  "id",
+  "title",
+  "description",
+  "status",
+  "roommateType",
+  "propertyType",
+  "propertyTypes",
+  "zone",
+  "zones",
+  "subzone",
+  "monthlyPrice",
+  "expensesExcluded",
+  "expensesAmount",
+  "deposit",
+  "caparra",
+  "availableFrom",
+  "durationPreference",
+  "genderPreference",
+  "occupationPreference",
+  "petsAllowed",
+  "smokersAllowed",
+  "verified",
+  "guest",
+  "contactInApp",
+  "publicId",
+  "selfInfo",
+  "hiddenFields",
+  "createdAt",
+  "foto",
+  "fotoN",
+  "ownerId",
+];
+// Campi in piu usati solo dal Worker (Excel, pulizia, chat).
+const VOCI_INTERNE = [
+  ...VOCI_ANNUNCIO,
+  "updatedAt",
+  "importedAt",
+  "reportsCount",
+  "likes",
+  "dislikes",
+  "source",
+  "sourceUrl",
+  "sourceName",
+  "sourceMessageId",
+  "excelKey",
+  "excelRowHash",
+];
+
+function cacheCollezione(env) {
+  return String(env?.ANNUNCI_CACHE_COLL || "cacheAnnunciV2").replace(
+    /[^A-Za-z0-9_-]/g,
+    ""
   );
 }
 
-async function leggiMetaAnnunci(env) {
-  if (usaKvAnnunci(env)) {
-    try {
-      const meta = await env.ANNUNCI_KV.get(CACHE_ANNUNCI_KV_META, "json");
-      return meta && typeof meta === "object" ? meta : null;
-    } catch (errore) {
-      console.warn("Cache annunci KV non leggibile:", errore.message);
-      return null;
-    }
-  }
-
-  try {
-    const meta = await fsLeggiDocumento(env, CACHE_ANNUNCI_META);
-    return meta && typeof meta === "object" ? meta : null;
-  } catch (errore) {
-    console.warn("Cache annunci non leggibile:", errore.message);
-    return null;
-  }
+function nuovaGenerazioneCache() {
+  return `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
 }
 
-async function leggiDatiAnnunci(env, meta) {
-  const versione = String(meta?.versione || "0");
-
-  if (usaKvAnnunci(env)) {
-    try {
-      const dati = await env.ANNUNCI_KV.get(CACHE_ANNUNCI_KV_DATI, "json");
-      if (!dati || String(dati.versione) !== versione) return null;
-      return {
-        properties: Array.isArray(dati.properties) ? dati.properties : [],
-        roommateAds: Array.isArray(dati.roommateAds) ? dati.roommateAds : [],
-      };
-    } catch (errore) {
-      console.warn("Dati annunci KV non leggibili:", errore.message);
-      return null;
-    }
-  }
-
-  const parti = Math.max(0, Number(meta?.parti) || 0);
-  if (parti === 0) return null;
-
-  try {
-    const documenti = await Promise.all(
-      Array.from({ length: parti }, (_, i) =>
-        fsLeggiDocumento(env, `${CACHE_ANNUNCI_DATO}_${i}`)
-      )
-    );
-    const testi = [];
-    for (const parte of documenti) {
-      if (
-        !parte ||
-        String(parte.versione) !== versione ||
-        typeof parte.testo !== "string"
-      ) {
-        return null;
-      }
-      testi.push(parte.testo);
-    }
-    const dati = JSON.parse(testi.join(""));
-    if (!dati || typeof dati !== "object") return null;
-    return {
-      properties: Array.isArray(dati.properties) ? dati.properties : [],
-      roommateAds: Array.isArray(dati.roommateAds) ? dati.roommateAds : [],
-    };
-  } catch (errore) {
-    console.warn("Dati annunci non leggibili:", errore.message);
-    return null;
-  }
+function valoreVoce(valore) {
+  return valore === undefined ? null : valore;
 }
 
-async function salvaDatiAnnunci(
-  env,
-  versione,
-  aggiornatoAt,
-  properties,
-  roommateAds,
-  metaPrecedente
-) {
-  const pacchetto = { versione, aggiornatoAt, properties, roommateAds };
-
-  if (usaKvAnnunci(env)) {
-    await env.ANNUNCI_KV.put(CACHE_ANNUNCI_KV_DATI, JSON.stringify(pacchetto), {
-      expirationTtl: CACHE_ANNUNCI_TTL_SECONDI,
-    });
-    await env.ANNUNCI_KV.put(
-      CACHE_ANNUNCI_KV_META,
-      JSON.stringify({ versione, aggiornatoAt }),
-      { expirationTtl: CACHE_ANNUNCI_TTL_SECONDI }
-    );
-    return;
+function creaVoceInterna(doc) {
+  const voce = {};
+  for (const chiave of VOCI_INTERNE) {
+    let valore;
+    if (chiave === "foto") {
+      valore = Array.isArray(doc.photos)
+        ? doc.photos[0] || ""
+        : typeof doc.foto === "string"
+          ? doc.foto
+          : "";
+    } else if (chiave === "fotoN") {
+      valore = Array.isArray(doc.photos)
+        ? doc.photos.length
+        : Number(doc.fotoN) || 0;
+    } else if (chiave === "status") {
+      valore = doc.status || "active";
+    } else {
+      valore = doc[chiave];
+    }
+    voce[chiave] = valoreVoce(valore);
   }
+  return voce;
+}
 
-  const testo = JSON.stringify(pacchetto);
-  const parti = [];
-  for (let i = 0; i < testo.length; i += CACHE_ANNUNCI_DIM_PARTE) {
-    parti.push(testo.slice(i, i + CACHE_ANNUNCI_DIM_PARTE));
+function voceInternaAdArray(voce) {
+  return VOCI_INTERNE.map((chiave) => valoreVoce(voce[chiave]));
+}
+
+function voceInternaDaArray(array) {
+  const voce = {};
+  VOCI_INTERNE.forEach((chiave, indice) => {
+    voce[chiave] = valoreVoce(array?.[indice]);
+  });
+  return voce;
+}
+
+function voceBrowser(voce, pubblico) {
+  if (pubblico && (voce.status || "active") !== "active") return null;
+  return VOCI_ANNUNCIO.map((chiave) => {
+    if (chiave === "ownerId") {
+      return pubblico ? null : valoreVoce(voce.ownerId ?? "");
+    }
+    return valoreVoce(voce[chiave]);
+  });
+}
+
+function testiBlocco(vociInterne) {
+  const dati = [];
+  const pubblico = [];
+  const privato = [];
+  for (const array of vociInterne) {
+    dati.push(array);
+    const voce = voceInternaDaArray(array);
+    const pub = voceBrowser(voce, true);
+    if (pub) pubblico.push(pub);
+    privato.push(voceBrowser(voce, false));
   }
-  if (parti.length === 0) parti.push("");
+  return {
+    dati: JSON.stringify(dati),
+    pubblico: JSON.stringify(pubblico),
+    privato: JSON.stringify(privato),
+  };
+}
 
-  for (let i = 0; i < parti.length; i += 1) {
-    await fsSalvaDocumento(env, `${CACHE_ANNUNCI_DATO}_${i}`, {
-      versione,
-      indice: i,
-      testo: parti[i],
-      aggiornatoAt,
-    });
+function indiceBlocco(chiave, blocchi) {
+  let hash = 2166136261;
+  const testo = String(chiave || "");
+  for (let i = 0; i < testo.length; i += 1) {
+    hash ^= testo.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
   }
+  return (hash >>> 0) % Math.max(1, blocchi);
+}
 
-  await fsSalvaDocumento(env, CACHE_ANNUNCI_META, {
-    versione,
-    aggiornatoAt,
-    parti: parti.length,
+function percorsoBlocco(coll, tipo, generazione, indice) {
+  return `${coll}/b_${tipo}_${generazione}_${indice}`;
+}
+
+function percorsoModifiche(coll, revisione) {
+  return `${coll}Mod/r${String(revisione).padStart(10, "0")}`;
+}
+
+function numeroBlocchiIniziali(tipo, quanti) {
+  const base = CACHE_ANNUNCI_BLOCCHI_INIZIALI[tipo] || 8;
+  const necessari = Math.ceil((quanti || 0) / CACHE_ANNUNCI_CAPACITA_BLOCCO);
+  return Math.min(CACHE_ANNUNCI_BLOCCHI_MAX, Math.max(base, necessari));
+}
+
+async function fsLeggiDocumentoConMeta(env, path) {
+  const token = await tokenFirestore(env);
+  const risposta = await fetch(`${FIRESTORE_BASE}/${path}`, {
+    headers: { authorization: `Bearer ${token}` },
   });
 
-  const partiVecchie = Math.max(0, Number(metaPrecedente?.parti) || 0);
-  if (partiVecchie > parti.length) {
-    const eliminazioni = [];
-    for (let i = parti.length; i < partiVecchie; i += 1) {
-      eliminazioni.push({
-        delete: nomeDocumento(env, `${CACHE_ANNUNCI_DATO}_${i}`),
-      });
-    }
-    try {
-      await fsCommit(env, eliminazioni);
-    } catch (errore) {
-      console.warn("Parti vecchie della cache non rimosse:", errore.message);
-    }
+  if (risposta.status === 404) return null;
+  if (!risposta.ok) {
+    const testo = await risposta.text();
+    throw new Error(
+      `Firestore lettura non riuscita (${risposta.status}): ${testo.slice(0, 200)}`
+    );
   }
+
+  const documento = await risposta.json();
+  return {
+    dati: fromFields(documento.fields || {}),
+    updateTime: documento.updateTime || "",
+  };
 }
 
-// Versione e annunci dalla cache. Se manca o e di un'altra versione,
-// rilegge TUTTI gli annunci da Firestore una sola volta e li rimette in cache.
-async function leggiAnnunciCache(env, metaIniziale) {
-  const meta =
-    metaIniziale === undefined ? await leggiMetaAnnunci(env) : metaIniziale;
-  const versione = String(meta?.versione || "0");
-  const dati = await leggiDatiAnnunci(env, meta);
+// Legge piu documenti con una sola richiesta HTTP (Firestore batchGet).
+async function fsLeggiDocumenti(env, paths, campi = null) {
+  const mappa = new Map();
+  if (!paths.length) return mappa;
 
-  if (dati) {
+  const token = await tokenFirestore(env);
+  const corpo = { documents: paths.map((path) => nomeDocumento(env, path)) };
+  if (campi) corpo.mask = { fieldPaths: campi };
+
+  const risposta = await fetch(`${FIRESTORE_BASE}:batchGet`, {
+    method: "POST",
+    headers: {
+      authorization: `Bearer ${token}`,
+      "content-type": "application/json",
+    },
+    body: JSON.stringify(corpo),
+  });
+
+  if (!risposta.ok) {
+    const testo = await risposta.text();
+    throw new Error(
+      `Firestore batchGet non riuscito (${risposta.status}): ${testo.slice(0, 200)}`
+    );
+  }
+
+  const righe = await risposta.json();
+  for (const riga of Array.isArray(righe) ? righe : []) {
+    if (!riga?.found?.name) continue;
+    const path = riga.found.name.split("/documents/")[1];
+    mappa.set(path, fromFields(riga.found.fields || {}));
+  }
+  return mappa;
+}
+
+async function fsLeggiModificheCacheDopo(env, coll, dopoRevisione, limite) {
+  const token = await tokenFirestore(env);
+  const structuredQuery = {
+    from: [{ collectionId: `${coll}Mod` }],
+    where: {
+      fieldFilter: {
+        field: { fieldPath: "rev" },
+        op: "GREATER_THAN",
+        value: toValue(dopoRevisione),
+      },
+    },
+    orderBy: [{ field: { fieldPath: "rev" }, direction: "ASCENDING" }],
+    limit: limite,
+  };
+
+  const risposta = await fetch(`${FIRESTORE_BASE}:runQuery`, {
+    method: "POST",
+    headers: {
+      authorization: `Bearer ${token}`,
+      "content-type": "application/json",
+    },
+    body: JSON.stringify({ structuredQuery }),
+  });
+
+  if (!risposta.ok) {
+    const testo = await risposta.text();
+    throw new Error(
+      `Firestore modifiche non lette (${risposta.status}): ${testo.slice(0, 200)}`
+    );
+  }
+
+  const righe = await risposta.json();
+  return (Array.isArray(righe) ? righe : [])
+    .filter((riga) => riga.document)
+    .map((riga) => ({
+      id: riga.document.name.split("/").pop(),
+      ...fromFields(riga.document.fields || {}),
+    }));
+}
+
+async function leggiMetaCacheAnnunci(env) {
+  const coll = cacheCollezione(env);
+  const documento = await fsLeggiDocumentoConMeta(
+    env,
+    `${coll}/${CACHE_ANNUNCI_META_ID}`
+  );
+  if (!documento) return null;
+  const dati = documento.dati || {};
+  if (
+    dati.schema !== CACHE_ANNUNCI_SCHEMA ||
+    !dati.gen ||
+    !dati.blocchi ||
+    !Number.isFinite(Number(dati.revisione))
+  ) {
+    return null;
+  }
+  return {
+    ...dati,
+    _updateTime: documento.updateTime,
+    _coll: coll,
+  };
+}
+
+// Restituisce la risposta completa in testo JSON, leggendo i blocchi con una
+// sola richiesta Firestore (batchGet). Non decodifica gli annunci: unisce i
+// testi dei blocchi.
+async function componiRispostaCompletaCache(env, meta, tipi, pubblico) {
+  const campo = pubblico ? "pubblico" : "privato";
+  const coll = meta._coll || cacheCollezione(env);
+  const parti = [];
+
+  for (const tipo of tipi) {
+    const generazione = meta.gen?.[tipo];
+    const quanti = Number(meta.blocchi?.[tipo]) || 0;
+    const paths = [];
+    for (let indice = 0; indice < quanti; indice += 1) {
+      paths.push(percorsoBlocco(coll, tipo, generazione, indice));
+    }
+    const documenti = await fsLeggiDocumenti(env, paths, [campo]);
+    const pezzi = [];
+    for (const path of paths) {
+      const testo = documenti.get(path)?.[campo];
+      if (typeof testo !== "string" || testo.length <= 2) continue;
+      pezzi.push(testo.slice(1, -1));
+    }
+    parti.push(`"${tipo}":[${pezzi.join(",")}]`);
+  }
+
+  return `{"ok":true,"completo":true,"rev":${Number(
+    meta.revisione
+  )},"versione":"${Number(meta.revisione)}","aggiornatoAt":${JSON.stringify(
+    meta.aggiornatoAt || ""
+  )},"ospite":${pubblico ? "true" : "false"},${parti.join(",")}}`;
+}
+
+// Risposta con le sole modifiche successive a revClient. Restituisce null se
+// il client e troppo indietro o se le modifiche sono troppe (serve il completo).
+async function componiRispostaModificheCache(
+  env,
+  meta,
+  revClient,
+  tipi,
+  pubblico
+) {
+  const revisione = Number(meta.revisione);
+  const baseRev = Number(meta.baseRev) || 0;
+  const minima = Math.max(baseRev, revisione - CACHE_ANNUNCI_RETENTION);
+  if (revClient > revisione || revClient < minima) return null;
+
+  const coll = meta._coll || cacheCollezione(env);
+  const documenti = await fsLeggiModificheCacheDopo(
+    env,
+    coll,
+    revClient,
+    CACHE_ANNUNCI_MAX_DELTA + 1
+  );
+  if (documenti.length > CACHE_ANNUNCI_MAX_DELTA) return null;
+
+  const modifiche = [];
+  for (const documento of documenti) {
+    const elenco = Array.isArray(documento.modifiche)
+      ? documento.modifiche
+      : [];
+    for (const modifica of elenco) {
+      const tipo = modifica?.tipo;
+      const id = String(modifica?.id || "");
+      if (!tipi.includes(tipo) || !id) continue;
+      if (modifica.azione !== "set" || !modifica.voce) {
+        modifiche.push({ t: tipo, id, z: "delete" });
+        continue;
+      }
+      let array;
+      try {
+        array = JSON.parse(modifica.voce);
+      } catch {
+        array = null;
+      }
+      if (!Array.isArray(array)) {
+        modifiche.push({ t: tipo, id, z: "delete" });
+        continue;
+      }
+      const voce = voceInternaDaArray(array);
+      const lean = voceBrowser(voce, pubblico);
+      if (!lean) modifiche.push({ t: tipo, id, z: "delete" });
+      else modifiche.push({ t: tipo, id, z: "set", d: lean });
+    }
+  }
+
+  return JSON.stringify({
+    ok: true,
+    rev: revisione,
+    versione: String(revisione),
+    aggiornatoAt: meta.aggiornatoAt || "",
+    ospite: pubblico,
+    modifiche,
+  });
+}
+
+function scriveBlocco(env, coll, tipo, generazione, indice, testi) {
+  return {
+    update: {
+      name: nomeDocumento(
+        env,
+        percorsoBlocco(coll, tipo, generazione, indice)
+      ),
+      fields: toFields(testi),
+    },
+  };
+}
+
+function errorePrecondizione(errore) {
+  return /FAILED_PRECONDITION|ABORTED|\b409\b/.test(
+    String(errore?.message || "")
+  );
+}
+
+// Ricostruisce tutta la cache dagli annunci in Firestore. Usata al primo
+// avvio, dopo import massivi o come riparazione.
+async function ricostruisciCacheAnnunciDaFirestore(env, motivo = "ricostruzione") {
+  const coll = cacheCollezione(env);
+
+  for (let tentativo = 0; tentativo < 4; tentativo += 1) {
+    const documentoMeta = await fsLeggiDocumentoConMeta(
+      env,
+      `${coll}/${CACHE_ANNUNCI_META_ID}`
+    );
+    const precedente =
+      documentoMeta?.dati?.schema === CACHE_ANNUNCI_SCHEMA &&
+      documentoMeta.dati.gen &&
+      documentoMeta.dati.blocchi
+        ? { ...documentoMeta.dati, updateTime: documentoMeta.updateTime }
+        : null;
+
+    const [properties, roommateAds] = await Promise.all([
+      fsQueryTutti(env, COLLEZIONE_PROPERTIES),
+      fsQueryTutti(env, COLLEZIONE_ROOMMATES),
+    ]);
+
+    const elenchi = {
+      [COLLEZIONE_PROPERTIES]: properties || [],
+      [COLLEZIONE_ROOMMATES]: roommateAds || [],
+    };
+    const revisione = (Number(precedente?.revisione) || 0) + 1;
+    const gen = {};
+    const blocchi = {};
+    const conteggi = {};
+    const writes = [];
+
+    for (const tipo of CACHE_ANNUNCI_TIPI) {
+      const annunci = elenchi[tipo];
+      const numero = numeroBlocchiIniziali(tipo, annunci.length);
+      gen[tipo] = nuovaGenerazioneCache();
+      blocchi[tipo] = numero;
+      conteggi[tipo] = annunci.length;
+
+      const gruppi = Array.from({ length: numero }, () => []);
+      for (const doc of annunci) {
+        const voce = voceInternaAdArray(creaVoceInterna(doc));
+        const indice = indiceBlocco(doc.id, numero);
+        gruppi[indice].push(voce);
+      }
+      for (let indice = 0; indice < numero; indice += 1) {
+        writes.push(
+          scriveBlocco(
+            env,
+            coll,
+            tipo,
+            gen[tipo],
+            indice,
+            testiBlocco(gruppi[indice])
+          )
+        );
+      }
+
+      if (precedente) {
+        const vecchi = Number(precedente.blocchi?.[tipo]) || 0;
+        for (let indice = 0; indice < vecchi; indice += 1) {
+          writes.push({
+            delete: nomeDocumento(
+              env,
+              percorsoBlocco(coll, tipo, precedente.gen?.[tipo], indice)
+            ),
+          });
+        }
+      }
+    }
+
+    const nuovaMeta = {
+      schema: CACHE_ANNUNCI_SCHEMA,
+      revisione,
+      baseRev: revisione,
+      aggiornatoAt: new Date(),
+      gen,
+      blocchi,
+      conteggi,
+    };
+    writes.push({
+      update: {
+        name: nomeDocumento(env, `${coll}/${CACHE_ANNUNCI_META_ID}`),
+        fields: toFields(nuovaMeta),
+      },
+      currentDocument: documentoMeta
+        ? { updateTime: documentoMeta.updateTime }
+        : { exists: false },
+    });
+
+    try {
+      await fsCommit(env, writes);
+    } catch (errore) {
+      if (errorePrecondizione(errore)) continue;
+      throw errore;
+    }
+
+    // Vecchia cache KV non piu usata: libera lo spazio (facoltativo).
+    if (env?.ANNUNCI_KV && typeof env.ANNUNCI_KV.delete === "function") {
+      try {
+        await Promise.all([
+          env.ANNUNCI_KV.delete("annunci:meta"),
+          env.ANNUNCI_KV.delete("annunci:dati"),
+        ]);
+      } catch {
+        // niente
+      }
+    }
+
+    console.log(
+      `Cache annunci ricostruita (${motivo}): rev ${revisione}, ` +
+        `${conteggi[COLLEZIONE_PROPERTIES]} case, ${conteggi[COLLEZIONE_ROOMMATES]} coinquilini.`
+    );
     return {
-      versione,
-      aggiornatoAt: meta?.aggiornatoAt || "",
-      properties: dati.properties,
-      roommateAds: dati.roommateAds,
+      ...nuovaMeta,
+      aggiornatoAt: nuovaMeta.aggiornatoAt.toISOString(),
+      _coll: coll,
     };
   }
 
-  const [properties, roommateAds] = await Promise.all([
-    fsQueryTutti(env, COLLEZIONE_PROPERTIES),
-    fsQueryTutti(env, COLLEZIONE_ROOMMATES),
-  ]);
-  const aggiornatoAt = new Date().toISOString();
-
-  try {
-    await salvaDatiAnnunci(
-      env,
-      versione,
-      aggiornatoAt,
-      properties,
-      roommateAds,
-      meta
-    );
-  } catch (errore) {
-    console.warn("Cache annunci non salvata:", errore.message);
-  }
-
-  return { versione, aggiornatoAt, properties, roommateAds };
+  throw new Error("Cache annunci non ricostruita: troppe scritture in contemporanea.");
 }
 
-// Segna la cache come da ricaricare: una sola scrittura per modifica
-// (o una sola per tutto il blocco dell'import Excel).
-async function invalidaCacheAnnunci(env, motivo = "") {
-  const versione = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-  const aggiornatoAt = new Date().toISOString();
+async function assicuraCacheAnnunci(env, motivo = "lettura") {
+  const meta = await leggiMetaCacheAnnunci(env);
+  if (meta) return meta;
+  return ricostruisciCacheAnnunciDaFirestore(env, motivo);
+}
 
-  if (usaKvAnnunci(env)) {
-    try {
-      await env.ANNUNCI_KV.put(
-        CACHE_ANNUNCI_KV_META,
-        JSON.stringify({ versione, aggiornatoAt, motivo: String(motivo).slice(0, 80) }),
-        { expirationTtl: CACHE_ANNUNCI_TTL_SECONDI }
+// Ingrandisce i blocchi di un tipo quando superano la capacita: i client
+// rifaranno il caricamento completo (baseRev cambia).
+async function ribilanciaBlocchiCache(env, tipo) {
+  for (let tentativo = 0; tentativo < 4; tentativo += 1) {
+    const meta = await assicuraCacheAnnunci(env, "ribilanciamento");
+    const vecchiBlocchi = Number(meta.blocchi?.[tipo]) || 0;
+    if (vecchiBlocchi >= CACHE_ANNUNCI_BLOCCHI_MAX) return meta;
+    if (
+      (Number(meta.conteggi?.[tipo]) || 0) <=
+      vecchiBlocchi * CACHE_ANNUNCI_CAPACITA_BLOCCO
+    ) {
+      return meta;
+    }
+
+    const nuoviBlocchi = Math.min(CACHE_ANNUNCI_BLOCCHI_MAX, vecchiBlocchi * 2);
+    const coll = meta._coll || cacheCollezione(env);
+    const generazione = meta.gen?.[tipo];
+    const paths = [];
+    for (let indice = 0; indice < vecchiBlocchi; indice += 1) {
+      paths.push(percorsoBlocco(coll, tipo, generazione, indice));
+    }
+    const documenti = await fsLeggiDocumenti(env, paths, ["dati"]);
+    const voci = [];
+    for (const path of paths) {
+      const testo = documenti.get(path)?.dati;
+      if (typeof testo !== "string") continue;
+      try {
+        const righe = JSON.parse(testo);
+        if (Array.isArray(righe)) voci.push(...righe);
+      } catch {
+        // blocco illeggibile: si ignora
+      }
+    }
+
+    const gruppi = Array.from({ length: nuoviBlocchi }, () => []);
+    for (const voce of voci) {
+      gruppi[indiceBlocco(String(voce?.[0] || ""), nuoviBlocchi)].push(voce);
+    }
+
+    const nuovaGenerazione = nuovaGenerazioneCache();
+    const writes = [];
+    for (let indice = 0; indice < nuoviBlocchi; indice += 1) {
+      writes.push(
+        scriveBlocco(
+          env,
+          coll,
+          tipo,
+          nuovaGenerazione,
+          indice,
+          testiBlocco(gruppi[indice])
+        )
       );
-      return versione;
+    }
+    for (let indice = 0; indice < vecchiBlocchi; indice += 1) {
+      writes.push({
+        delete: nomeDocumento(
+          env,
+          percorsoBlocco(coll, tipo, generazione, indice)
+        ),
+      });
+    }
+
+    const revisione = Number(meta.revisione) + 1;
+    const nuovaMeta = {
+      schema: CACHE_ANNUNCI_SCHEMA,
+      revisione,
+      baseRev: revisione,
+      aggiornatoAt: new Date(),
+      gen: { ...meta.gen, [tipo]: nuovaGenerazione },
+      blocchi: { ...meta.blocchi, [tipo]: nuoviBlocchi },
+      conteggi: { ...meta.conteggi, [tipo]: voci.length },
+    };
+    writes.push({
+      update: {
+        name: nomeDocumento(env, `${coll}/${CACHE_ANNUNCI_META_ID}`),
+        fields: toFields(nuovaMeta),
+      },
+      currentDocument: { updateTime: meta._updateTime },
+    });
+
+    try {
+      await fsCommit(env, writes);
     } catch (errore) {
-      console.warn("Invalidamento cache KV non riuscito:", errore.message);
+      if (errorePrecondizione(errore)) continue;
+      throw errore;
+    }
+
+    console.log(
+      `Cache annunci: ${tipo} passa a ${nuoviBlocchi} blocchi (rev ${revisione}).`
+    );
+    return {
+      ...nuovaMeta,
+      aggiornatoAt: nuovaMeta.aggiornatoAt.toISOString(),
+      _coll: coll,
+    };
+  }
+  return leggiMetaCacheAnnunci(env);
+}
+
+function normalizzaModificheCache(modifiche) {
+  const perChiave = new Map();
+  for (const modifica of Array.isArray(modifiche) ? modifiche : []) {
+    const tipo = modifica?.tipo;
+    if (!CACHE_ANNUNCI_TIPI.includes(tipo)) continue;
+    const id = String(modifica?.id || "").trim();
+    if (!/^[A-Za-z0-9_-]{1,128}$/.test(id)) continue;
+    let azione = modifica?.azione || (modifica?.dati ? "set" : "auto");
+    if (!["set", "delete", "auto"].includes(azione)) azione = "auto";
+    perChiave.set(`${tipo}/${id}`, {
+      tipo,
+      id,
+      azione,
+      dati: modifica?.dati,
+    });
+  }
+  return [...perChiave.values()];
+}
+
+// Registra una o poche modifiche: rilegge solo i documenti interessati, riscrive
+// solo i blocchi toccati e salva il delta della revisione.
+async function registraModificheCacheAnnunci(
+  env,
+  modificheGrezze,
+  motivo = "modifica"
+) {
+  const modifiche = normalizzaModificheCache(modificheGrezze);
+  if (modifiche.length === 0) return leggiMetaCacheAnnunci(env);
+
+  // Le modifiche senza dati (o "auto") leggono i singoli annunci da Firestore
+  // con una sola richiesta batchGet.
+  const daLeggere = modifiche.filter(
+    (modifica) =>
+      modifica.azione === "auto" ||
+      (modifica.azione === "set" && !modifica.dati)
+  );
+  if (daLeggere.length > 0) {
+    const paths = daLeggere.map(
+      (modifica) => `${modifica.tipo}/${modifica.id}`
+    );
+    const documenti = await fsLeggiDocumenti(env, paths);
+    for (const modifica of daLeggere) {
+      const documento = documenti.get(`${modifica.tipo}/${modifica.id}`);
+      if (documento) {
+        modifica.azione = "set";
+        modifica.dati = { ...documento, id: modifica.id };
+      } else {
+        modifica.azione = "delete";
+        modifica.dati = null;
+      }
     }
   }
 
-  let parti = 0;
-  try {
-    const meta = await leggiMetaAnnunci(env);
-    parti = Math.max(0, Number(meta?.parti) || 0);
-  } catch {
-    parti = 0;
+  for (const modifica of modifiche) {
+    if (modifica.azione === "set" && modifica.dati) {
+      modifica.voce = voceInternaAdArray(
+        creaVoceInterna({ ...modifica.dati, id: modifica.id })
+      );
+    } else if (modifica.azione !== "delete") {
+      modifica.azione = "delete";
+    }
   }
 
-  try {
-    await fsSalvaDocumento(env, CACHE_ANNUNCI_META, {
-      versione,
-      aggiornatoAt,
-      motivo: String(motivo).slice(0, 80),
-      parti,
+  for (let tentativo = 0; tentativo < 5; tentativo += 1) {
+    const meta = await assicuraCacheAnnunci(env, motivo);
+    const coll = meta._coll || cacheCollezione(env);
+    const revisione = Number(meta.revisione) + 1;
+
+    const blocchiTipo = {};
+    for (const tipo of CACHE_ANNUNCI_TIPI) {
+      const quanti = Math.max(1, Number(meta.blocchi?.[tipo]) || 1);
+      const indici = new Set();
+      for (const modifica of modifiche) {
+        if (modifica.tipo === tipo) {
+          indici.add(indiceBlocco(modifica.id, quanti));
+        }
+      }
+      blocchiTipo[tipo] = indici;
+    }
+
+    const paths = [];
+    for (const tipo of CACHE_ANNUNCI_TIPI) {
+      for (const indice of blocchiTipo[tipo]) {
+        paths.push(percorsoBlocco(coll, tipo, meta.gen[tipo], indice));
+      }
+    }
+    const documenti = await fsLeggiDocumenti(env, paths, ["dati"]);
+
+    const aggiornamentiBlocchi = [];
+    const conteggi = {
+      [COLLEZIONE_PROPERTIES]:
+        Number(meta.conteggi?.[COLLEZIONE_PROPERTIES]) || 0,
+      [COLLEZIONE_ROOMMATES]:
+        Number(meta.conteggi?.[COLLEZIONE_ROOMMATES]) || 0,
+    };
+
+    for (const tipo of CACHE_ANNUNCI_TIPI) {
+      const quanti = Math.max(1, Number(meta.blocchi?.[tipo]) || 1);
+      for (const indice of blocchiTipo[tipo]) {
+        const path = percorsoBlocco(coll, tipo, meta.gen[tipo], indice);
+        let voci = [];
+        const testo = documenti.get(path)?.dati;
+        if (typeof testo === "string") {
+          try {
+            const righe = JSON.parse(testo);
+            if (Array.isArray(righe)) voci = righe;
+          } catch {
+            voci = [];
+          }
+        }
+        const mappa = new Map(
+          voci.map((voce) => [String(voce?.[0] || ""), voce])
+        );
+        for (const modifica of modifiche) {
+          if (modifica.tipo !== tipo) continue;
+          if (indiceBlocco(modifica.id, quanti) !== indice) continue;
+          if (modifica.azione === "set" && modifica.voce) {
+            mappa.set(modifica.id, modifica.voce);
+          } else {
+            mappa.delete(modifica.id);
+          }
+        }
+        const nuoveVoci = [...mappa.values()];
+        conteggi[tipo] += nuoveVoci.length - voci.length;
+        aggiornamentiBlocchi.push({
+          path,
+          testi: testiBlocco(nuoveVoci),
+        });
+      }
+    }
+
+    const writes = [];
+    for (const blocco of aggiornamentiBlocchi) {
+      writes.push({
+        update: {
+          name: nomeDocumento(env, blocco.path),
+          fields: toFields(blocco.testi),
+        },
+      });
+    }
+
+    // Documento delle modifiche di questa revisione (per i delta dei browser).
+    writes.push({
+      update: {
+        name: nomeDocumento(env, percorsoModifiche(coll, revisione)),
+        fields: toFields({
+          rev: revisione,
+          modifiche: modifiche.map((modifica) => ({
+            tipo: modifica.tipo,
+            id: modifica.id,
+            azione: modifica.azione,
+            voce:
+              modifica.azione === "set" ? JSON.stringify(modifica.voce) : "",
+          })),
+        }),
+      },
     });
-  } catch (errore) {
-    console.warn("Invalidamento cache annunci non riuscito:", errore.message);
+
+    const baseRev = Number(meta.baseRev) || Number(meta.revisione) || 1;
+    const nuovaMeta = {
+      schema: CACHE_ANNUNCI_SCHEMA,
+      revisione,
+      baseRev,
+      aggiornatoAt: new Date(),
+      gen: { ...meta.gen },
+      blocchi: { ...meta.blocchi },
+      conteggi,
+    };
+    writes.push({
+      update: {
+        name: nomeDocumento(env, `${coll}/${CACHE_ANNUNCI_META_ID}`),
+        fields: toFields(nuovaMeta),
+      },
+      currentDocument: { updateTime: meta._updateTime },
+    });
+
+    // Elimina il delta troppo vecchio per essere tenuto.
+    const daEliminare = revisione - CACHE_ANNUNCI_RETENTION;
+    if (daEliminare > baseRev) {
+      writes.push({
+        delete: nomeDocumento(env, percorsoModifiche(coll, daEliminare)),
+      });
+    }
+
+    try {
+      await fsCommit(env, writes);
+    } catch (errore) {
+      if (errorePrecondizione(errore)) continue;
+      throw errore;
+    }
+
+    for (const tipo of CACHE_ANNUNCI_TIPI) {
+      const quanti = Number(meta.blocchi?.[tipo]) || 0;
+      if (
+        quanti > 0 &&
+        quanti < CACHE_ANNUNCI_BLOCCHI_MAX &&
+        conteggi[tipo] > quanti * CACHE_ANNUNCI_CAPACITA_BLOCCO
+      ) {
+        try {
+          await ribilanciaBlocchiCache(env, tipo);
+        } catch (errore) {
+          console.warn(
+            "Ribilanciamento cache annunci non riuscito:",
+            errore.message
+          );
+        }
+      }
+    }
+
+    return {
+      ...nuovaMeta,
+      aggiornatoAt: nuovaMeta.aggiornatoAt.toISOString(),
+      _coll: coll,
+    };
   }
 
-  return versione;
+  return ricostruisciCacheAnnunciDaFirestore(env, motivo);
+}
+
+// Applica in blocco molte modifiche (import Excel, pulizia memoria, scaduti):
+// riscrive una sola volta i blocchi e sposta baseRev, cosi i browser rifanno
+// un unico caricamento completo.
+async function applicaModificheCacheInBlocco(
+  env,
+  modificheGrezze,
+  motivo = "blocco"
+) {
+  const modifiche = normalizzaModificheCache(modificheGrezze);
+  if (modifiche.length === 0) return leggiMetaCacheAnnunci(env);
+
+  for (let tentativo = 0; tentativo < 4; tentativo += 1) {
+    const meta = await assicuraCacheAnnunci(env, motivo);
+    if (!meta) continue;
+    const coll = meta._coll || cacheCollezione(env);
+    const revisione = Number(meta.revisione) + 1;
+
+    const vociPerTipo = {};
+    for (const tipo of CACHE_ANNUNCI_TIPI) {
+      const generazione = meta.gen?.[tipo];
+      const quanti = Number(meta.blocchi?.[tipo]) || 0;
+      const paths = [];
+      for (let indice = 0; indice < quanti; indice += 1) {
+        paths.push(percorsoBlocco(coll, tipo, generazione, indice));
+      }
+      const documenti = await fsLeggiDocumenti(env, paths, ["dati"]);
+      const mappa = new Map();
+      for (const path of paths) {
+        const testo = documenti.get(path)?.dati;
+        if (typeof testo !== "string") continue;
+        try {
+          const righe = JSON.parse(testo);
+          if (Array.isArray(righe)) {
+            for (const voce of righe) {
+              mappa.set(String(voce?.[0] || ""), voce);
+            }
+          }
+        } catch {
+          // blocco illeggibile: si ignora
+        }
+      }
+      vociPerTipo[tipo] = mappa;
+    }
+
+    for (const modifica of modifiche) {
+      const mappa = vociPerTipo[modifica.tipo];
+      if (!mappa) continue;
+      if (modifica.azione === "delete") {
+        mappa.delete(modifica.id);
+      } else {
+        const dati = modifica.dati || {};
+        mappa.set(
+          modifica.id,
+          voceInternaAdArray(creaVoceInterna({ ...dati, id: modifica.id }))
+        );
+      }
+    }
+
+    const gen = {};
+    const blocchi = {};
+    const conteggi = {};
+    const writes = [];
+
+    for (const tipo of CACHE_ANNUNCI_TIPI) {
+      const voci = [...vociPerTipo[tipo].values()];
+      const numero = Math.min(
+        CACHE_ANNUNCI_BLOCCHI_MAX,
+        Math.max(
+          CACHE_ANNUNCI_BLOCCHI_INIZIALI[tipo] || 8,
+          Number(meta.blocchi?.[tipo]) || 0,
+          Math.ceil(voci.length / CACHE_ANNUNCI_CAPACITA_BLOCCO)
+        )
+      );
+      gen[tipo] = nuovaGenerazioneCache();
+      blocchi[tipo] = numero;
+      conteggi[tipo] = voci.length;
+
+      const gruppi = Array.from({ length: numero }, () => []);
+      for (const voce of voci) {
+        gruppi[indiceBlocco(String(voce?.[0] || ""), numero)].push(voce);
+      }
+      for (let indice = 0; indice < numero; indice += 1) {
+        writes.push(
+          scriveBlocco(
+            env,
+            coll,
+            tipo,
+            gen[tipo],
+            indice,
+            testiBlocco(gruppi[indice])
+          )
+        );
+      }
+
+      const vecchi = Number(meta.blocchi?.[tipo]) || 0;
+      for (let indice = 0; indice < vecchi; indice += 1) {
+        writes.push({
+          delete: nomeDocumento(
+            env,
+            percorsoBlocco(coll, tipo, meta.gen?.[tipo], indice)
+          ),
+        });
+      }
+    }
+
+    const nuovaMeta = {
+      schema: CACHE_ANNUNCI_SCHEMA,
+      revisione,
+      baseRev: revisione,
+      aggiornatoAt: new Date(),
+      gen,
+      blocchi,
+      conteggi,
+    };
+    writes.push({
+      update: {
+        name: nomeDocumento(env, `${coll}/${CACHE_ANNUNCI_META_ID}`),
+        fields: toFields(nuovaMeta),
+      },
+      currentDocument: { updateTime: meta._updateTime },
+    });
+
+    try {
+      await fsCommit(env, writes);
+    } catch (errore) {
+      if (errorePrecondizione(errore)) continue;
+      throw errore;
+    }
+
+    console.log(
+      `Cache annunci aggiornata in blocco (${motivo}): rev ${revisione}, ` +
+        `${conteggi[COLLEZIONE_PROPERTIES]} case, ${conteggi[COLLEZIONE_ROOMMATES]} coinquilini.`
+    );
+    return {
+      ...nuovaMeta,
+      aggiornatoAt: nuovaMeta.aggiornatoAt.toISOString(),
+      _coll: coll,
+    };
+  }
+
+  return ricostruisciCacheAnnunciDaFirestore(env, motivo);
+}
+
+// Lettura interna completa (Excel, scadenze, pulizia, chat).
+async function leggiAnnunciCache(env, _metaIniziale) {
+  const meta = await assicuraCacheAnnunci(env, "lettura interna");
+  const risultato = {
+    versione: String(meta.revisione),
+    aggiornatoAt: meta.aggiornatoAt || "",
+    properties: [],
+    roommateAds: [],
+  };
+  const coll = meta._coll || cacheCollezione(env);
+
+  for (const tipo of CACHE_ANNUNCI_TIPI) {
+    const generazione = meta.gen?.[tipo];
+    const quanti = Number(meta.blocchi?.[tipo]) || 0;
+    const paths = [];
+    for (let indice = 0; indice < quanti; indice += 1) {
+      paths.push(percorsoBlocco(coll, tipo, generazione, indice));
+    }
+    const documenti = await fsLeggiDocumenti(env, paths, ["dati"]);
+    const voci = [];
+    for (const path of paths) {
+      const testo = documenti.get(path)?.dati;
+      if (typeof testo !== "string") continue;
+      try {
+        const righe = JSON.parse(testo);
+        if (Array.isArray(righe)) {
+          for (const array of righe) voci.push(voceInternaDaArray(array));
+        }
+      } catch {
+        // blocco illeggibile: si ignora
+      }
+    }
+    risultato[tipo] = voci;
+  }
+  return risultato;
+}
+
+// Compatibilita con il vecchio nome: rigenera tutta la cache.
+async function invalidaCacheAnnunci(env, motivo = "client") {
+  const meta = await ricostruisciCacheAnnunciDaFirestore(env, motivo);
+  return String(meta.revisione);
+}
+
+async function leggiRispostaCacheEdge(chiave) {
+  try {
+    if (typeof caches === "undefined" || !caches.default) return null;
+    return (await caches.default.match(new Request(chiave))) || null;
+  } catch {
+    return null;
+  }
+}
+
+async function salvaRispostaCacheEdge(chiave, corpo) {
+  try {
+    if (typeof caches === "undefined" || !caches.default) return;
+    await caches.default.put(
+      new Request(chiave),
+      new Response(corpo, {
+        headers: {
+          "Content-Type": "application/json; charset=utf-8",
+          "Cache-Control": "public, max-age=31536000, immutable",
+        },
+      })
+    );
+  } catch {
+    // Cache API non disponibile: la risposta resta comunque corretta.
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -3429,7 +4280,15 @@ async function eliminaAnnunciExcelScaduti(env, adesso = new Date()) {
     }
   }
 
-  await invalidaCacheAnnunci(env, "excel-scaduti");
+  try {
+    await applicaModificheCacheInBlocco(
+      env,
+      elenco.map((doc) => ({ tipo: doc._tipo, id: doc.id, azione: "delete" })),
+      "excel-scaduti"
+    );
+  } catch (errore) {
+    console.warn("Cache non aggiornata dopo scaduti Excel:", errore.message);
+  }
   return elenco.length;
 }
 
@@ -3483,6 +4342,7 @@ async function pulisciMemoriaAnnunci(env) {
   );
 
   let eliminati = 0;
+  const modificheCache = [];
   for (const doc of ordinati) {
     if (totale <= obiettivo) break;
     const byte = stimaByteAnnuncio(doc);
@@ -3504,6 +4364,11 @@ async function pulisciMemoriaAnnunci(env) {
           errore.message
         );
       }
+      modificheCache.push({
+        tipo: doc._tipo,
+        id: doc.id,
+        azione: "delete",
+      });
       totale -= byte;
       eliminati += 1;
     } catch (errore) {
@@ -3516,9 +4381,9 @@ async function pulisciMemoriaAnnunci(env) {
 
   if (eliminati > 0) {
     try {
-      await invalidaCacheAnnunci(env, "memoria");
+      await applicaModificheCacheInBlocco(env, modificheCache, "memoria");
     } catch (errore) {
-      console.warn("Cache non invalidata dopo pulizia memoria:", errore.message);
+      console.warn("Cache non aggiornata dopo pulizia memoria:", errore.message);
     }
   }
   return eliminati;
@@ -3707,6 +4572,7 @@ async function eseguiImportExcel(env, trigger) {
     }
 
     const writes = [];
+    const modificheCache = [];
     let creati = 0;
     let aggiornati = 0;
     let invariati = 0;
@@ -3798,6 +4664,17 @@ async function eseguiImportExcel(env, trigger) {
           },
         });
         esistenti.set(chiave, { ...spostato, id: esistente.id, _tipo: tipo });
+        modificheCache.push({
+          tipo: esistente._tipo,
+          id: esistente.id,
+          azione: "delete",
+        });
+        modificheCache.push({
+          tipo,
+          id: esistente.id,
+          azione: "set",
+          dati: { ...spostato, id: esistente.id },
+        });
         aggiornati += 1;
         continue;
       }
@@ -3822,6 +4699,12 @@ async function eseguiImportExcel(env, trigger) {
           updateMask: { fieldPaths: Object.keys(modifiche) },
         });
         esistenti.set(chiave, { ...esistente, ...modifiche });
+        modificheCache.push({
+          tipo,
+          id: esistente.id,
+          azione: "set",
+          dati: { ...esistente, ...modifiche, id: esistente.id },
+        });
         if (semantiche) aggiornati += 1;
         else invariati += 1;
         continue;
@@ -3866,10 +4749,29 @@ async function eseguiImportExcel(env, trigger) {
         currentDocument: { exists: false },
       });
       esistenti.set(chiave, { ...completo, id: nuovoId, _tipo: tipo });
+      modificheCache.push({
+        tipo,
+        id: nuovoId,
+        azione: "set",
+        dati: { ...completo, id: nuovoId },
+      });
       creati += 1;
     }
 
     await fsCommit(env, writes);
+
+    if (modificheCache.length > 0) {
+      try {
+        await applicaModificheCacheInBlocco(env, modificheCache, "excel");
+      } catch (errore) {
+        console.warn("Cache non aggiornata dopo import Excel:", errore.message);
+        try {
+          await ricostruisciCacheAnnunciDaFirestore(env, "excel-riparazione");
+        } catch (errore2) {
+          console.warn("Ricostruzione cache non riuscita:", errore2.message);
+        }
+      }
+    }
 
     if (scadutiCambiati) {
       try {
@@ -3877,11 +4779,6 @@ async function eseguiImportExcel(env, trigger) {
       } catch (errore) {
         console.warn("Righe Excel scadute non aggiornate:", errore.message);
       }
-    }
-
-    // Una sola invalidazione per tutto il blocco dell'import, non una per riga.
-    if (writes.length > 0) {
-      await invalidaCacheAnnunci(env, "excel");
     }
 
     stato.creati = creati;
@@ -3974,7 +4871,9 @@ export default {
           "/api/geocode",
           "/api/posizione-civico",
           "/api/annunci",
+          "/api/annunci/dettaglio",
           "/api/annunci/versione",
+          "/api/annunci/ricostruisci",
           "/api/estrai",
           "/api/estrai-ospite",
           "/api/chat/pubblica",
@@ -3985,9 +4884,11 @@ export default {
       });
     }
 
-    // Annunci per liste e mappa: arrivano dalla cache del Worker.
-    // Il browser manda la versione che ha gia: se coincide, risposta 304
-    // senza rileggere gli annunci da Firestore.
+    // Annunci per liste e mappa: arrivano dalla cache a blocchi del Worker.
+    // - senza parametri: risposta completa (nella Cache API per revisione)
+    // - ?tipo=properties|roommateAds: solo quel tipo
+    // - ?rev=N: 304 se nulla e cambiato, altrimenti solo le modifiche dopo N
+    // - If-None-Match: 304 se coincide (compatibilita col vecchio sito)
     if (url.pathname === "/api/annunci" && request.method === "GET") {
       // Chi non ha un account può vedere gli annunci attivi, ma senza
       // contatti e link (campi tolti dalla risposta).
@@ -3999,44 +4900,72 @@ export default {
       }
 
       try {
-        const meta = await leggiMetaAnnunci(env);
-        const versione = String(meta?.versione || "0");
-        const etag = `"${versione}"`;
+        const tipoRichiesto = url.searchParams.get("tipo") || "";
+        const tipi = CACHE_ANNUNCI_TIPI.includes(tipoRichiesto)
+          ? [tipoRichiesto]
+          : CACHE_ANNUNCI_TIPI;
+        const meta = await assicuraCacheAnnunci(env, "api annunci");
+        const revisione = Number(meta.revisione);
+        const etag = `"${revisione}"`;
+        const pubblico = ospite;
+
+        const revParam = (url.searchParams.get("rev") || "").trim();
+        const revClient = /^\d+$/.test(revParam) ? Number(revParam) : null;
         const ifNoneMatch = (request.headers.get("if-none-match") || "")
           .replace(/^W\//, "")
           .trim();
 
-        if (ifNoneMatch && ifNoneMatch === etag) {
+        if (
+          (revClient !== null && revClient === revisione) ||
+          (revClient === null &&
+            !revParam &&
+            ifNoneMatch &&
+            ifNoneMatch === etag)
+        ) {
           return new Response(null, {
             status: 304,
             headers: { ETag: etag, "Cache-Control": "no-store", ...CORS },
           });
         }
 
-        const cache = await leggiAnnunciCache(env, meta);
-        if (ospite) {
-          const visibile = (a) => {
-            if (!a || a.status !== "active") return false;
-            const { ownerId, sourceUrl, sourceName, reportsCount, ...pubblico } =
-              a;
-            return pubblico;
-          };
-          return rispostaJson({
-            ok: true,
-            ospite: true,
-            versione: cache.versione,
-            aggiornatoAt: cache.aggiornatoAt,
-            properties: cache.properties.map(visibile).filter(Boolean),
-            roommateAds: cache.roommateAds.map(visibile).filter(Boolean),
-          });
+        const intestazioni = {
+          "Content-Type": "application/json; charset=utf-8",
+          "Cache-Control": "no-store",
+          ETag: etag,
+          ...CORS,
+        };
+
+        if (revClient !== null) {
+          const corpo = await componiRispostaModificheCache(
+            env,
+            meta,
+            revClient,
+            tipi,
+            pubblico
+          );
+          if (corpo) {
+            return new Response(corpo, { status: 200, headers: intestazioni });
+          }
         }
-        return rispostaJson({
-          ok: true,
-          versione: cache.versione,
-          aggiornatoAt: cache.aggiornatoAt,
-          properties: cache.properties,
-          roommateAds: cache.roommateAds,
-        });
+
+        // Risposta completa: dalla Cache API se già pronta per questa revisione.
+        const chiaveCache = `https://cache-affitto-bologna.internal/annunci?rev=${revisione}&g=${encodeURIComponent(
+          `${meta.gen?.[COLLEZIONE_PROPERTIES] || ""}-${meta.gen?.[COLLEZIONE_ROOMMATES] || ""}`
+        )}&t=${tipi.join(",")}&v=${pubblico ? "p" : "u"}`;
+        const inCache = await leggiRispostaCacheEdge(chiaveCache);
+        if (inCache) {
+          const testo = await inCache.text();
+          return new Response(testo, { status: 200, headers: intestazioni });
+        }
+
+        const corpo = await componiRispostaCompletaCache(
+          env,
+          meta,
+          tipi,
+          pubblico
+        );
+        await salvaRispostaCacheEdge(chiaveCache, corpo);
+        return new Response(corpo, { status: 200, headers: intestazioni });
       } catch (errore) {
         return rispostaJson(
           { ok: false, error: `Annunci non disponibili: ${errore.message}` },
@@ -4045,22 +4974,163 @@ export default {
       }
     }
 
-    // Chiamato dal sito dopo una modifica agli annunci: cambia la versione
-    // della cache, cosi il prossimo controllo la ricarica una volta sola.
-    if (url.pathname === "/api/annunci/versione" && request.method === "POST") {
-      const sessione = await verificaSessione(request, env);
-      if (sessione.errore) return sessione.errore;
+    // Dettaglio di un singolo annuncio: una sola lettura Firestore.
+    if (url.pathname === "/api/annunci/dettaglio" && request.method === "GET") {
+      const intestazione = (request.headers.get("authorization") || "").trim();
+      const ospite = !intestazione;
+      if (!ospite) {
+        const sessione = await verificaSessione(request, env);
+        if (sessione.errore) return sessione.errore;
+      }
 
-      let motivo = "client";
+      const tipo = (url.searchParams.get("tipo") || "").trim();
+      const id = (url.searchParams.get("id") || "").trim();
+      if (
+        !CACHE_ANNUNCI_TIPI.includes(tipo) ||
+        !/^[A-Za-z0-9_-]{1,128}$/.test(id)
+      ) {
+        return rispostaJson({ ok: false, error: "Annuncio non valido." }, 400);
+      }
+
       try {
-        const body = await request.json();
-        motivo = String(body?.motivo || motivo).slice(0, 80);
+        const annuncio = await fsLeggiDocumento(env, `${tipo}/${id}`);
+        if (!annuncio) {
+          return rispostaJson({ ok: false, error: "Annuncio non trovato." }, 404);
+        }
+        if (ospite) {
+          if ((annuncio.status || "active") !== "active") {
+            return rispostaJson({ ok: false, error: "Annuncio non trovato." }, 404);
+          }
+          const { ownerId, sourceUrl, sourceName, reportsCount, ...pubblico } =
+            annuncio;
+          return rispostaJson({
+            ok: true,
+            ospite: true,
+            annuncio: { ...pubblico, id },
+          });
+        }
+        return rispostaJson({ ok: true, annuncio: { ...annuncio, id } });
+      } catch (errore) {
+        return rispostaJson(
+          { ok: false, error: `Annuncio non disponibile: ${errore.message}` },
+          502
+        );
+      }
+    }
+
+    // Chiamato dal sito dopo una modifica a un annuncio. Con
+    // { modifiche: [{ tipo, id }] } il Worker rilegge solo quei documenti e
+    // aggiorna un solo blocco. Senza modifiche ricostruisce tutta la cache.
+    if (url.pathname === "/api/annunci/versione" && request.method === "POST") {
+      let body = {};
+      try {
+        body = await request.json();
       } catch {
         // corpo facoltativo
       }
+      const motivo = String(body?.motivo || "client").slice(0, 80);
+      const modifiche = Array.isArray(body?.modifiche) ? body.modifiche : [];
+      const intestazione = (request.headers.get("authorization") || "").trim();
 
-      const versione = await invalidaCacheAnnunci(env, motivo);
-      return rispostaJson({ ok: true, versione });
+      try {
+        if (intestazione) {
+          const sessione = await verificaSessione(request, env);
+          if (sessione.errore) return sessione.errore;
+          if (modifiche.length > 0) {
+            const ammesse = normalizzaModificheCache(modifiche)
+              .slice(0, 50)
+              .map((m) => ({
+                tipo: m.tipo,
+                id: m.id,
+                azione: "auto",
+              }));
+            const meta = await registraModificheCacheAnnunci(
+              env,
+              ammesse,
+              motivo
+            );
+            return rispostaJson({
+              ok: true,
+              rev: meta?.revisione,
+              versione: String(meta?.revisione || ""),
+            });
+          }
+          const versione = await invalidaCacheAnnunci(env, motivo);
+          return rispostaJson({
+            ok: true,
+            rev: Number(versione),
+            versione,
+          });
+        }
+
+        // Ospite: puo segnalare solo modifiche fatte con il token del suo annuncio.
+        const token = String(body?.token || "").trim();
+        if (modifiche.length === 0 || !token) {
+          return rispostaJson({ ok: false, error: "Accesso richiesto." }, 401);
+        }
+        const ammesse = [];
+        for (const modifica of modifiche.slice(0, 20)) {
+          const tipo = modifica?.tipo;
+          const id = String(modifica?.id || "").trim();
+          if (
+            !CACHE_ANNUNCI_TIPI.includes(tipo) ||
+            !/^[A-Za-z0-9_-]{1,128}$/.test(id)
+          ) {
+            continue;
+          }
+          const segreto = await fsLeggiDocumento(
+            env,
+            `guestListingSecrets/${id}`
+          );
+          if (!segreto || segreto.token !== token) continue;
+          ammesse.push({ tipo, id, azione: "auto" });
+        }
+        if (ammesse.length === 0) {
+          return rispostaJson(
+            { ok: false, error: "Modifica non autorizzata." },
+            403
+          );
+        }
+        const meta = await registraModificheCacheAnnunci(
+          env,
+          ammesse,
+          motivo
+        );
+        return rispostaJson({
+          ok: true,
+          rev: meta?.revisione,
+          versione: String(meta?.revisione || ""),
+        });
+      } catch (errore) {
+        return rispostaJson(
+          { ok: false, error: `Cache non aggiornata: ${errore.message}` },
+          502
+        );
+      }
+    }
+
+    // Ricostruisce tutta la cache (solo admin, per manutenzione).
+    if (
+      url.pathname === "/api/annunci/ricostruisci" &&
+      request.method === "POST"
+    ) {
+      const admin = await verificaAdmin(request, env);
+      if (admin.errore) return admin.errore;
+      try {
+        const meta = await ricostruisciCacheAnnunciDaFirestore(env, "admin");
+        return rispostaJson({
+          ok: true,
+          rev: meta.revisione,
+          versione: String(meta.revisione),
+          conteggi: meta.conteggi,
+          blocchi: meta.blocchi,
+        });
+      } catch (errore) {
+        return rispostaJson(
+          { ok: false, error: `Ricostruzione non riuscita: ${errore.message}` },
+          502
+        );
+      }
     }
 
     // Posizione pubblica di una via con civico per la mappa degli annunci.
@@ -4304,7 +5374,11 @@ export default {
             });
           }
           await fsCommit(env, writes);
-          await invalidaCacheAnnunci(env, "eliminazione");
+          await registraModificheCacheAnnunci(
+            env,
+            [{ tipo: listingType, id: listingId, azione: "delete" }],
+            "eliminazione"
+          );
         }
 
         const messaggiAggiornati = await sincronizzaEliminazioneAnnuncio(
@@ -4364,7 +5438,11 @@ export default {
           listingType,
           "sistema"
         );
-        await invalidaCacheAnnunci(env, "eliminato");
+        await registraModificheCacheAnnunci(
+          env,
+          [{ tipo: listingType, id: listingId, azione: "delete" }],
+          "eliminato"
+        );
         return rispostaJson({ ok: true, messaggiAggiornati });
       } catch (errore) {
         return rispostaJson(
