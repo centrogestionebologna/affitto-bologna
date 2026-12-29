@@ -10,6 +10,7 @@ import {
 import { auth, db } from "../firebase";
 import { caricaAnnunci } from "../services/annunciCache";
 import {
+  corpoAnnuncioChat,
   etichettaAnnuncioChat,
   messaggioAnnuncio,
   testoAnnuncioChat,
@@ -221,7 +222,10 @@ function AnteprimaChat({
   return (
     <div className="anteprima">
       <header className="topbar">
-        <span className="brand">Affitto Bologna</span>
+        <span className="brand">
+          <img src="/logo.png" alt="" className="brand__logo" />
+          <span>Affitto Bologna</span>
+        </span>
       </header>
 
       <div className="anteprima__chat">
@@ -264,7 +268,7 @@ function AnteprimaChat({
                           : ""}
                       </span>
                       <span className="chat__annuncio-testo" style={{ whiteSpace: "pre-line" }}>
-                        {testoAnnuncioChat(m, catalogo)}
+                        {corpoAnnuncioChat(m, catalogo)}
                       </span>
                       <time>{ora(m.data)}</time>
                     </div>
@@ -395,7 +399,7 @@ function AnteprimaChat({
                 autoComplete={registrati ? "new-password" : "current-password"}
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                placeholder="Almeno 6 caratteri"
+                placeholder={registrati ? "Almeno 6 caratteri" : "La tua password"}
               />
 
               {erroreLocale && (
@@ -450,20 +454,53 @@ function AnteprimaChat({
           )}
 
           {onOspite && (
-            <button
-              type="button"
-              className="gruppo-sheet__bottone gruppo-sheet__bottone--ospite"
-              onClick={onOspite}
-              disabled={caricamento}
-            >
-              Visita come ospite
-            </button>
-          )}
+            <div className="gruppo-sheet__ospite">
+              <p className="gruppo-sheet__ospite-titolo">
+                <span aria-hidden="true">👀</span> Esplora senza account
+              </p>
+              <div className="gruppo-sheet__scelte">
+                <button
+                  type="button"
+                  className="gruppo-sheet__scelta gruppo-sheet__scelta--casa"
+                  onClick={() => onOspite("/casa")}
+                  disabled={caricamento}
+                >
+                  <span className="gruppo-sheet__scelta-icona" aria-hidden="true">
+                    🏠
+                  </span>
+                  <span className="gruppo-sheet__scelta-testi">
+                    <strong>Case e appartamenti</strong>
+                    <small>Appartamenti, camere singole e doppie</small>
+                  </span>
+                  <span className="gruppo-sheet__scelta-freccia" aria-hidden="true">
+                    →
+                  </span>
+                </button>
 
-          <p className="gruppo-sheet__nota">
-            Come ospite puoi vedere case e coinquilini. La chat, i contatti e i
-            link sono visibili solo agli utenti registrati.
-          </p>
+                <button
+                  type="button"
+                  className="gruppo-sheet__scelta gruppo-sheet__scelta--coinq"
+                  onClick={() => onOspite("/coinquilini")}
+                  disabled={caricamento}
+                >
+                  <span className="gruppo-sheet__scelta-icona" aria-hidden="true">
+                    👥
+                  </span>
+                  <span className="gruppo-sheet__scelta-testi">
+                    <strong>Coinquilini e posti letto</strong>
+                    <small>Posti letto e chi cerca compagni di casa</small>
+                  </span>
+                  <span className="gruppo-sheet__scelta-freccia" aria-hidden="true">
+                    →
+                  </span>
+                </button>
+              </div>
+              <p className="gruppo-sheet__nota">
+                Puoi vedere entrambe le sezioni. Per contattare, salvare i
+                preferiti e scrivere in chat serve un account.
+              </p>
+            </div>
+          )}
         </section>
       </div>
     </div>

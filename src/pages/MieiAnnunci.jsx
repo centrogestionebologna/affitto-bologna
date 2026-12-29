@@ -6,7 +6,6 @@ import {
   doc,
   getDocs,
   query,
-  updateDoc,
   where,
 } from "firebase/firestore";
 
@@ -15,8 +14,10 @@ import PageContainer from "../components/PageContainer";
 import ListingCard from "../components/ListingCard";
 import AnnuncioForm from "../components/AnnuncioForm";
 import { decidiRichiesta, pubblicaInChat } from "../services/annunci";
+import { inviaNotificaAdmin } from "../services/notificheAdmin";
 import {
-  invalidaCacheAnnunci,
+  caricaMieiAnnunci,
+  salvaAnnuncioWorker,
   segnaCacheDaRicaricare,
 } from "../services/annunciCache";
 import { eliminaAnnuncioConChat } from "../services/sincronia";
@@ -57,9 +58,8 @@ function MieiAnnunci() {
   const carica = useCallback(async () => {
     const uid = auth.currentUser.uid;
 
-    const [a, b, c, d] = await Promise.all([
-      getDocs(query(collection(db, PROPERTIES), where("ownerId", "==", uid))),
-      getDocs(query(collection(db, ROOMMATES), where("ownerId", "==", uid))),
+    const [annunci, c, d] = await Promise.all([
+      caricaMieiAnnunci(),
       getDocs(query(collection(db, "contactRequests"), where("toId", "==", uid))),
       getDocs(query(collection(db, "contactRequests"), where("fromId", "==", uid))),
     ]);
@@ -67,8 +67,8 @@ function MieiAnnunci() {
     const mappa = (snap) => snap.docs.map((x) => ({ id: x.id, ...x.data() }));
 
     return {
-      immobili: ordina(mappa(a)),
-      coinquilini: ordina(mappa(b)),
+      immobili: ordina(annunci.properties),
+      coinquilini: ordina(annunci.roommateAds),
       ricevute: ordina(mappa(c)),
       inviate: ordina(mappa(d)),
     };
@@ -136,8 +136,13 @@ function MieiAnnunci() {
     if (!window.confirm("Sei sicuro di voler eliminare questo annuncio?")) return;
 
     try {
+      const eliminato = [...immobili, ...coinquilini].find((x) => x.id === id);
       await eliminaAnnuncioConChat(id, tipo);
       await segnaCacheDaRicaricare([tipo]);
+      inviaNotificaAdmin(
+        "annuncioEliminato",
+        `Annuncio eliminato: "${eliminato?.title || id}"`
+      );
       setFeedback("Annuncio eliminato.");
       ricarica();
     } catch (error) {
@@ -148,11 +153,12 @@ function MieiAnnunci() {
 
   const cambiaStato = async (annuncio, tipo, nuovoStato) => {
     try {
-      await updateDoc(doc(db, tipo, annuncio.id), { status: nuovoStato });
-      await invalidaCacheAnnunci(
-        [{ tipo, id: annuncio.id }],
-        "cambio stato annuncio"
-      );
+      await salvaAnnuncioWorker({
+        tipo,
+        id: annuncio.id,
+        campi: { status: nuovoStato },
+      });
+      await segnaCacheDaRicaricare([tipo]);
       if (nuovoStato === "active") {
         await pubblicaInChat(annuncio, tipo, "reactivated");
       }

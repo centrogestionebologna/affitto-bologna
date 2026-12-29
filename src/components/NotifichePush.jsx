@@ -3,8 +3,10 @@ import { useEffect, useState } from "react";
 import {
   attivaNotifichePush,
   disattivaNotifichePush,
+  inviaNotificaProva,
   statoNotifichePush,
 } from "../services/push";
+import GuidaNotifiche from "./GuidaNotifiche";
 
 function NotifichePush() {
   const [stato, setStato] = useState({
@@ -13,7 +15,7 @@ function NotifichePush() {
     permesso: "",
     attivo: false,
   });
-  const [occupato, setOccupato] = useState(false);
+  const [occupato, setOccupato] = useState("");
   const [errore, setErrore] = useState("");
   const [messaggio, setMessaggio] = useState("");
 
@@ -37,7 +39,7 @@ function NotifichePush() {
   const attiva = async () => {
     setErrore("");
     setMessaggio("");
-    setOccupato(true);
+    setOccupato("attiva");
 
     try {
       await attivaNotifichePush();
@@ -48,14 +50,14 @@ function NotifichePush() {
       setErrore(error.message || "Attivazione non riuscita, riprova.");
       await aggiorna();
     } finally {
-      setOccupato(false);
+      setOccupato("");
     }
   };
 
   const disattiva = async () => {
     setErrore("");
     setMessaggio("");
-    setOccupato(true);
+    setOccupato("disattiva");
 
     try {
       await disattivaNotifichePush();
@@ -65,7 +67,25 @@ function NotifichePush() {
       console.error(error);
       setErrore("Disattivazione non riuscita, riprova.");
     } finally {
-      setOccupato(false);
+      setOccupato("");
+    }
+  };
+
+  const prova = async () => {
+    setErrore("");
+    setMessaggio("");
+    setOccupato("prova");
+
+    try {
+      await inviaNotificaProva();
+      setMessaggio(
+        "Notifica di prova in coda: arriva su questo dispositivo entro un minuto."
+      );
+    } catch (error) {
+      console.error(error);
+      setErrore(error.message || "Invio non riuscito, riprova.");
+    } finally {
+      setOccupato("");
     }
   };
 
@@ -76,10 +96,7 @@ function NotifichePush() {
       {stato.caricamento ? (
         <p className="caricamento">Verifica...</p>
       ) : !stato.supportata ? (
-        <p className="tenue">
-          Questo browser non supporta le notifiche push. Su iPhone, aggiungi il
-          sito alla schermata Home per riceverle.
-        </p>
+        <GuidaNotifiche stato={stato} />
       ) : (
         <>
           <p className="tenue">
@@ -87,37 +104,48 @@ function NotifichePush() {
             richieste di contatto, risposte e modifiche agli annunci salvati.
           </p>
 
-          {stato.permesso === "denied" && (
-            <p className="alert alert--errore">
-              Le notifiche sono bloccate dal browser. Sbloccale dalle
-              impostazioni del sito e ricarica la pagina.
-            </p>
-          )}
+          <GuidaNotifiche stato={stato} />
 
-          {stato.attivo ? (
-            <>
-              <p className="alert alert--ok">
-                ✅ Notifiche push attive su questo dispositivo.
-              </p>
+          <div className="impostazioni-notifiche__bottoni">
+            {stato.attivo ? (
+              <>
+                <p className="alert alert--ok">
+                  ✅ Notifiche push attive su questo dispositivo.
+                </p>
+                <button
+                  type="button"
+                  className="btn btn--sec"
+                  onClick={prova}
+                  disabled={Boolean(occupato)}
+                >
+                  {occupato === "prova" ? "Invio..." : "🔔 Invia notifica di prova"}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn--sec"
+                  onClick={disattiva}
+                  disabled={Boolean(occupato)}
+                >
+                  {occupato === "disattiva"
+                    ? "Attendere..."
+                    : "Disattiva notifiche push"}
+                </button>
+              </>
+            ) : (
               <button
                 type="button"
-                className="btn btn--sec"
-                onClick={disattiva}
-                disabled={occupato}
+                className="btn btn--primario"
+                onClick={attiva}
+                disabled={Boolean(occupato) || stato.permesso === "denied"}
               >
-                {occupato ? "Attendere..." : "Disattiva notifiche push"}
+                {occupato === "attiva"
+                  ? "Attendere..."
+                  : stato.daRinnovare
+                    ? "Rinnova notifiche push"
+                    : "Attiva notifiche push"}
               </button>
-            </>
-          ) : (
-            <button
-              type="button"
-              className="btn btn--primario"
-              onClick={attiva}
-              disabled={occupato || stato.permesso === "denied"}
-            >
-              {occupato ? "Attendere..." : "Attiva notifiche push"}
-            </button>
-          )}
+            )}
+          </div>
 
           {errore && <p className="alert alert--errore">{errore}</p>}
           {messaggio && <p className="alert alert--ok">{messaggio}</p>}

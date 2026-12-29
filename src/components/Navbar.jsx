@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import {
+  Link,
   NavLink,
   useLocation,
   useNavigate,
@@ -185,19 +186,56 @@ function Navbar() {
     return null;
   }
 
+  if (!utente) {
+    return (
+      <nav className="barra-ospite" aria-label="Navigazione per ospiti">
+        <NavLink
+          to="/casa"
+          className={({ isActive }) =>
+            "barra-ospite__voce" + (isActive ? " is-attiva" : "")
+          }
+        >
+          <span className="barra-ospite__icona" aria-hidden="true">
+            🏠
+          </span>
+          <span>Casa</span>
+        </NavLink>
+        <NavLink
+          to="/coinquilini"
+          className={({ isActive }) =>
+            "barra-ospite__voce" + (isActive ? " is-attiva" : "")
+          }
+        >
+          <span className="barra-ospite__icona" aria-hidden="true">
+            👥
+          </span>
+          <span>Coinquilini</span>
+        </NavLink>
+        <Link
+          to="/"
+          state={{ motivo: "chat" }}
+          className="barra-ospite__voce barra-ospite__voce--accedi"
+        >
+          <span className="barra-ospite__icona" aria-hidden="true">
+            🔑
+          </span>
+          <span>Accedi</span>
+        </Link>
+      </nav>
+    );
+  }
+
   return (
     <div className="barra-chat-globale">
-      {utente && (
-        <button
-          type="button"
-          className="barra-chat-globale__apri"
-          onClick={() => navigate("/chat")}
-          aria-label="Apri la chat"
-        >
-          <span aria-hidden="true">💬</span>
-          <span>Clicca qui per scrivere nella chat</span>
-        </button>
-      )}
+      <button
+        type="button"
+        className="barra-chat-globale__apri"
+        onClick={() => navigate("/chat")}
+        aria-label="Apri la chat"
+      >
+        <span aria-hidden="true">💬</span>
+        <span>Clicca qui per scrivere nella chat</span>
+      </button>
 
       <MenuNavigazione />
     </div>

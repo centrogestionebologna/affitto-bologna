@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import {
   addDoc,
@@ -20,15 +20,20 @@ import {
 
 import { auth, db } from "../firebase";
 import PageContainer from "../components/PageContainer";
+import CaroselliInstagram from "../components/CaroselliInstagram";
+import NotificheAdmin from "../components/NotificheAdmin";
+import { TIPI_NOTIFICHE_ADMIN } from "../services/notificheAdmin";
 import MappaAdmin from "./MappaAdmin";
 import useUtente from "../hooks/useUtente";
 import { archiviaEdEliminaMessaggio } from "../services/chat";
 import { eliminaAnnuncioConChat } from "../services/sincronia";
 import {
-  invalidaCacheAnnunci,
+  caricaAnnunciAdmin,
+  salvaAnnuncioWorker,
   segnaCacheDaRicaricare,
 } from "../services/annunciCache";
 import { importaAnnunciExcel } from "../services/mappa";
+import { inviaNotificaPush } from "../services/push";
 import { dataOggi } from "../services/statistiche";
 import {
   PROPERTIES,
@@ -40,10 +45,12 @@ import {
 
 const TABS = [
   ["panoramica", "📊 Panoramica"],
+  ["notifiche", "🔔 Notifiche"],
   ["impostazioni", "⚙️ Impostazioni"],
   ["ai", "🤖 AI"],
   ["utenti", "👤 Utenti"],
   ["annunci", "🏠 Annunci"],
+  ["instagram", "📸 Instagram"],
   ["excel", "📥 Excel"],
   ["mappa", "🗺 Mappa"],
   ["segnalazioni", "🚩 Segnalazioni"],
@@ -112,9 +119,18 @@ function Panoramica() {
     let attivo = true;
 
     Promise.all([
-      ...CONTATORI.map(([nome]) =>
-        getCountFromServer(collection(db, nome)).then((s) => s.data().count)
-      ),
+      ...CONTATORI.map(([nome]) => {
+        if (nome === PROPERTIES || nome === ROOMMATES) {
+          return caricaAnnunciAdmin().then((annunci) =>
+            nome === PROPERTIES
+              ? (annunci.properties || []).length
+              : (annunci.roommateAds || []).length
+          );
+        }
+        return getCountFromServer(collection(db, nome)).then(
+          (s) => s.data().count
+        );
+      }),
       getCountFromServer(
         query(collection(db, "chatMessages"), where("guest", "==", true))
       ).then((s) => s.data().count),
@@ -549,10 +565,86 @@ function AIAdmin() {
   );
 }
 
+const ACCOUNT_TYPE = {
+  homeSeeker: "🔎 Cerca casa",
+  homeProvider: "🏠 Offre casa",
+  both: "🔎🏠 Cerca e offre casa",
+};
+
+function valoreUtente(valore) {
+  if (valore === null || valore === undefined || valore === "") return "—";
+  if (valore === true) return "Sì";
+  if (valore === false) return "No";
+  if (typeof valore?.toDate === "function") {
+    return valore.toDate().toLocaleString("it-IT", {
+      dateStyle: "short",
+      timeStyle: "short",
+    });
+  }
+  if (typeof valore === "object" && typeof valore.seconds === "number") {
+    return new Date(valore.seconds * 1000).toLocaleString("it-IT", {
+      dateStyle: "short",
+      timeStyle: "short",
+    });
+  }
+  if (typeof valore === "string") {
+    if (/^\d{4}-\d{2}-\d{2}T/.test(valore)) {
+      const data = new Date(valore);
+      if (!Number.isNaN(data.getTime())) {
+        return data.toLocaleString("it-IT", {
+          dateStyle: "short",
+          timeStyle: "short",
+        });
+      }
+    }
+    return valore;
+  }
+  if (Array.isArray(valore)) return valore.length ? valore.join(", ") : "—";
+  if (typeof valore === "object") {
+    const voci = Object.entries(valore)
+      .filter(([, v]) => v !== null && v !== undefined && v !== "")
+      .map(([k, v]) => `${k}: ${valoreUtente(v)}`);
+    return voci.length ? voci.join(" · ") : "—";
+  }
+  return String(valore);
+}
+
+const CAMPI_UTENTE_GIA_MOSTRATI = new Set([
+  "id",
+  "firstName",
+  "lastName",
+  "email",
+  "phone",
+  "role",
+  "accountType",
+  "verified",
+  "banned",
+  "chatMuted",
+  "reportsCount",
+  "likes",
+  "dislikes",
+  "onboardingCompleted",
+  "disclaimerAccepted",
+  "disclaimerAcceptedAt",
+  "memberSince",
+  "createdAt",
+  "bio",
+  "birthDate",
+  "gender",
+  "occupation",
+  "studyOrWork",
+  "notificheAdmin",
+]);
+
 function Utenti({ racc }) {
   const { dati, setDati, caricamento, errore } = racc;
+  const contatti = useRaccolta("userContacts");
   const [cerca, setCerca] = useState("");
   const io = auth.currentUser.uid;
+
+  const contattiPerUid = Object.fromEntries(
+    contatti.dati.map((c) => [c.id, c])
+  );
 
   const aggiorna = async (u, campi) => {
     try {
@@ -565,37 +657,66 @@ function Utenti({ racc }) {
   };
 
   const lista = dati
-    .filter((u) => nomeUtente(u).toLowerCase().includes(cerca.toLowerCase()))
+    .filter((u) => {
+      const contatto = contattiPerUid[u.id] || {};
+      const testo = [
+        nomeUtente(u),
+        u.email,
+        contatto.email,
+        u.phone,
+        contatto.phone,
+      ]
+        .filter(Boolean)
+        .join(" ")
+        .toLowerCase();
+      return testo.includes(cerca.toLowerCase());
+    })
     .sort((a, b) => secondi(b.memberSince) - secondi(a.memberSince));
 
   return (
     <Stato caricamento={caricamento} errore={errore}>
       <input
         type="search"
-        placeholder="🔍 Cerca utente per nome"
+        placeholder="🔍 Cerca utente per nome, email o telefono"
         value={cerca}
         onChange={(e) => setCerca(e.target.value)}
       />
 
       <p className="tenue">{lista.length} utenti</p>
 
-      {lista.map((u) => (
-        <div className="scheda admin-riga" key={u.id}>
-          <div>
-            <strong>{nomeUtente(u)}</strong>{" "}
-            {u.role === "admin" && <span className="badge">🛡 Admin</span>}{" "}
-            {u.verified && <span className="badge badge--approved">✅ Verificato</span>}{" "}
-            {u.banned && <span className="badge badge--rejected">🚫 Sospeso</span>}{" "}
-            {u.chatMuted && <span className="badge badge--pending">🔇 Silenziato</span>}
-            <br />
-            <small className="tenue">
-              🚩 {u.reportsCount || 0} segnalazioni ·{" "}
-              {u.occupation || "occupazione non indicata"}
-              {u.onboardingCompleted ? "" : " · profilo da completare"}
-            </small>
-          </div>
+      {lista.map((u) => {
+        const contatto = contattiPerUid[u.id] || {};
+        const email = contatto.email || u.email || "";
+        const telefono = contatto.phone || u.phone || "";
+        const extra = Object.entries(u).filter(
+          ([chiave, valore]) =>
+            !CAMPI_UTENTE_GIA_MOSTRATI.has(chiave) &&
+            valore !== null &&
+            valore !== undefined &&
+            valore !== ""
+        );
+        const notificheSpente = TIPI_NOTIFICHE_ADMIN.filter(
+          (t) => u.notificheAdmin?.[t.chiave] === false
+        ).map((t) => t.etichetta);
 
-          <div className="form-azioni">
+        return (
+        <div className="scheda admin-utente" key={u.id}>
+          <div className="admin-utente__testa">
+            <div>
+              <strong>{nomeUtente(u)}</strong>{" "}
+              {u.role === "admin" && <span className="badge">🛡 Admin</span>}{" "}
+              {u.verified && <span className="badge badge--approved">✅ Verificato</span>}{" "}
+              {u.banned && <span className="badge badge--rejected">🚫 Sospeso</span>}{" "}
+              {u.chatMuted && <span className="badge badge--pending">🔇 Silenziato</span>}
+              <br />
+              <small className="tenue">
+                🚩 {u.reportsCount || 0} segnalazioni ·{" "}
+                {u.occupation || "occupazione non indicata"}
+                {u.onboardingCompleted ? "" : " · profilo da completare"}
+              </small>
+            </div>
+
+            <div className="form-azioni">
             <button
               type="button"
               className="btn btn--sec btn--piccolo"
@@ -633,31 +754,89 @@ function Utenti({ racc }) {
                 </button>
               </>
             )}
+            </div>
+          </div>
+
+          <div className="admin-utente__dettagli">
+            <p><strong>Nome:</strong> {valoreUtente(u.firstName)}</p>
+            <p><strong>Cognome:</strong> {valoreUtente(u.lastName)}</p>
+            <p><strong>Email:</strong> {valoreUtente(email)}</p>
+            <p><strong>Telefono:</strong> {valoreUtente(telefono)}</p>
+            <p><strong>Ruolo:</strong> {valoreUtente(u.role)}</p>
+            <p><strong>Tipo account:</strong> {ACCOUNT_TYPE[u.accountType] || valoreUtente(u.accountType)}</p>
+            <p><strong>ID utente (UID):</strong> <span className="admin-utente__uid">{u.id}</span></p>
+            <p><strong>Iscritto dal:</strong> {valoreUtente(u.memberSince)}</p>
+            <p><strong>Creato il:</strong> {valoreUtente(u.createdAt)}</p>
+            <p><strong>Data di nascita:</strong> {valoreUtente(u.birthDate)}</p>
+            <p><strong>Genere:</strong> {valoreUtente(u.gender)}</p>
+            <p><strong>Occupazione:</strong> {valoreUtente(u.occupation)}</p>
+            <p><strong>Studio o lavoro:</strong> {valoreUtente(u.studyOrWork)}</p>
+            <p><strong>Bio:</strong> {valoreUtente(u.bio)}</p>
+            <p><strong>Profilo completato:</strong> {valoreUtente(u.onboardingCompleted)}</p>
+            <p><strong>Avviso accettato:</strong> {valoreUtente(u.disclaimerAccepted)}</p>
+            <p><strong>Avviso accettato il:</strong> {valoreUtente(u.disclaimerAcceptedAt)}</p>
+            <p><strong>Verificato:</strong> {valoreUtente(u.verified)}</p>
+            <p><strong>Sospeso:</strong> {valoreUtente(u.banned)}</p>
+            <p><strong>Chat silenziata:</strong> {valoreUtente(u.chatMuted)}</p>
+            <p><strong>Segnalazioni ricevute:</strong> {valoreUtente(u.reportsCount)}</p>
+            <p><strong>Like ricevuti:</strong> {valoreUtente(u.likes)}</p>
+            <p><strong>Dislike ricevuti:</strong> {valoreUtente(u.dislikes)}</p>
+            <p>
+              <strong>Notifiche admin:</strong>{" "}
+              {u.notificheAdmin
+                ? notificheSpente.length
+                  ? `spente: ${notificheSpente.join(", ")}`
+                  : "tutte attive"
+                : "predefinite (tutte attive)"}
+            </p>
+            {extra.map(([chiave, valore]) => (
+              <p key={chiave}>
+                <strong>{chiave}:</strong> {valoreUtente(valore)}
+              </p>
+            ))}
           </div>
         </div>
-      ))}
+        );
+      })}
     </Stato>
   );
 }
 
 /* ---------- Annunci ---------- */
 function AnnunciAdmin({ utenti }) {
-  const case_ = useRaccolta(PROPERTIES);
-  const coinq = useRaccolta(ROOMMATES);
+  const [immobili, setImmobili] = useState([]);
+  const [coinquilini, setCoinquilini] = useState([]);
+  const [caricamento, setCaricamento] = useState(true);
+  const [errore, setErrore] = useState("");
+
+  const carica = useCallback(async () => {
+    try {
+      const dati = await caricaAnnunciAdmin();
+      setImmobili(dati.properties || []);
+      setCoinquilini(dati.roommateAds || []);
+      setErrore("");
+    } catch (error) {
+      console.error(error);
+      setErrore("Impossibile caricare gli annunci.");
+    } finally {
+      setCaricamento(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    carica();
+  }, [carica]);
 
   const lista = [
-    ...case_.dati.map((a) => ({ ...a, _tipo: PROPERTIES })),
-    ...coinq.dati.map((a) => ({ ...a, _tipo: ROOMMATES })),
+    ...immobili.map((a) => ({ ...a, _tipo: PROPERTIES })),
+    ...coinquilini.map((a) => ({ ...a, _tipo: ROOMMATES })),
   ].sort((a, b) => secondi(b.createdAt) - secondi(a.createdAt));
 
   const aggiorna = async (a, campi) => {
     try {
-      await updateDoc(doc(db, a._tipo, a.id), campi);
-      await invalidaCacheAnnunci(
-        [{ tipo: a._tipo, id: a.id }],
-        "admin annunci"
-      );
-      const setter = a._tipo === PROPERTIES ? case_.setDati : coinq.setDati;
+      await salvaAnnuncioWorker({ tipo: a._tipo, id: a.id, campi });
+      await segnaCacheDaRicaricare([a._tipo]);
+      const setter = a._tipo === PROPERTIES ? setImmobili : setCoinquilini;
       setter((l) => l.map((x) => (x.id === a.id ? { ...x, ...campi } : x)));
     } catch (error) {
       console.error(error);
@@ -670,7 +849,7 @@ function AnnunciAdmin({ utenti }) {
     try {
       await eliminaAnnuncioConChat(a.id, a._tipo);
       await segnaCacheDaRicaricare([a._tipo]);
-      const setter = a._tipo === PROPERTIES ? case_.setDati : coinq.setDati;
+      const setter = a._tipo === PROPERTIES ? setImmobili : setCoinquilini;
       setter((l) => l.filter((x) => x.id !== a.id));
     } catch (error) {
       console.error(error);
@@ -679,10 +858,7 @@ function AnnunciAdmin({ utenti }) {
   };
 
   return (
-    <Stato
-      caricamento={case_.caricamento || coinq.caricamento}
-      errore={case_.errore || coinq.errore}
-    >
+    <Stato caricamento={caricamento} errore={errore}>
       <p className="tenue">{lista.length} annunci</p>
 
       {lista.map((a) => (
@@ -766,14 +942,14 @@ function ExcelAdmin() {
   const [feedback, setFeedback] = useState("");
 
   const caricaAnnunci = async () => {
-    const [caseSnap, coinqSnap] = await Promise.all([
-      getDocs(query(collection(db, PROPERTIES), where("source", "==", "excel"))),
-      getDocs(query(collection(db, ROOMMATES), where("source", "==", "excel"))),
-    ]);
-
+    const dati = await caricaAnnunciAdmin();
     return [
-      ...caseSnap.docs.map((d) => ({ id: d.id, _tipo: PROPERTIES, ...d.data() })),
-      ...coinqSnap.docs.map((d) => ({ id: d.id, _tipo: ROOMMATES, ...d.data() })),
+      ...(dati.properties || [])
+        .filter((a) => a.source === "excel")
+        .map((a) => ({ ...a, _tipo: PROPERTIES })),
+      ...(dati.roommateAds || [])
+        .filter((a) => a.source === "excel")
+        .map((a) => ({ ...a, _tipo: ROOMMATES })),
     ].sort((a, b) => secondi(b.updatedAt) - secondi(a.updatedAt));
   };
 
@@ -827,11 +1003,11 @@ function ExcelAdmin() {
       <div className="scheda">
         <h3>📥 Annunci dal foglio Excel</h3>
         <p className="tenue">
-          Ogni mattina alle 7 il sistema controlla automaticamente il foglio
+          Ogni 30 minuti il sistema controlla automaticamente il foglio
           Google: pubblica i nuovi annunci trovati con l&apos;AI e aggiorna
-          quelli già presenti. Gli annunci importati dall&apos;Excel vengono
-          eliminati automaticamente dopo 3 mesi; una riga del foglio rimasta
-          invariata non viene ripubblicata.
+          quelli già presenti, toccando solo i blocchi cambiati. Gli annunci
+          importati dall&apos;Excel vengono eliminati automaticamente dopo
+          3 mesi; una riga del foglio rimasta invariata non viene ripubblicata.
         </p>
         <p>
           <a href={FOGLIO_EXCEL_URL} target="_blank" rel="noreferrer">
@@ -972,11 +1148,12 @@ function Segnalazioni({ utenti }) {
 
   const sospendiAnnuncio = async (r) => {
     try {
-      await updateDoc(doc(db, r.listingType, r.listingId), { status: "inactive" });
-      await invalidaCacheAnnunci(
-        [{ tipo: r.listingType, id: r.listingId }],
-        "sospensione annuncio"
-      );
+      await salvaAnnuncioWorker({
+        tipo: r.listingType,
+        id: r.listingId,
+        campi: { status: "inactive" },
+      });
+      await segnaCacheDaRicaricare([r.listingType]);
       await segna(r, "resolved");
       alert("Annuncio sospeso e segnalazione chiusa.");
     } catch (error) {
@@ -1247,6 +1424,16 @@ function ComunicazioniAdmin({ utenti }) {
         try {
           await batch.commit();
           inviate += gruppo.length;
+          // Ogni notifica nel centro notifiche genera anche la sua push.
+          await Promise.all(
+            gruppo.map((uid) =>
+              inviaNotificaPush({
+                userId: uid,
+                type: "service",
+                message: `${titoloPulito}: ${testoPulito}`.slice(0, 300),
+              })
+            )
+          );
         } catch (error) {
           console.error("Notifiche comunicazione non inviate:", error);
           fallite += gruppo.length;
@@ -1395,6 +1582,22 @@ function ComunicazioniAdmin({ utenti }) {
   );
 }
 
+/* ---------- Instagram ---------- */
+function InstagramAdmin() {
+  return (
+    <div>
+      <h2 className="sezione__titolo">📸 Caroselli Instagram</h2>
+      <p className="tenue">
+        Immagini quadrate 1080×1080 px pronte da pubblicare su Instagram.
+        Ogni immagine mostra tipologia, eventuale preferenza di genere,
+        prezzo e zona degli annunci. Ogni carosello contiene solo annunci,
+        al massimo 10 immagini; quelli già usati vengono esclusi.
+      </p>
+      <CaroselliInstagram />
+    </div>
+  );
+}
+
 /* ---------- Pagina ---------- */
 function AdminDashboard() {
   const { isAdmin, caricamento } = useUtente();
@@ -1441,10 +1644,12 @@ function AdminDashboard() {
       </div>
 
       {tab === "panoramica" && <Panoramica />}
+      {tab === "notifiche" && <NotificheAdmin />}
       {tab === "impostazioni" && <Impostazioni />}
       {tab === "ai" && <AIAdmin />}
       {tab === "utenti" && <Utenti racc={utentiRacc} />}
       {tab === "annunci" && <AnnunciAdmin utenti={utenti} />}
+      {tab === "instagram" && <InstagramAdmin />}
       {tab === "excel" && <ExcelAdmin />}
       {tab === "mappa" && <MappaAdmin />}
       {tab === "segnalazioni" && <Segnalazioni utenti={utenti} />}

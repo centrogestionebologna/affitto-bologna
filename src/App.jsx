@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { onAuthStateChanged } from "firebase/auth";
-import { BrowserRouter, Link, Navigate, Route, Routes } from "react-router-dom";
+import { BrowserRouter, Link, NavLink, Navigate, Route, Routes } from "react-router-dom";
 
 import { auth } from "./firebase";
 
@@ -18,6 +18,8 @@ import Notifiche from "./pages/Notifiche";
 import Chat from "./pages/Chat";
 import AdminDashboard from "./pages/AdminDashboard";
 import AccessoTest from "./pages/AccessoTest";
+import AccessoRichiesto from "./components/AccessoRichiesto";
+import AreaSocial from "./pages/AreaSocial";
 
 import Caricamento from "./components/Caricamento";
 import Navbar from "./components/Navbar";
@@ -26,6 +28,10 @@ import { esci, sincronizzaNotifichePush } from "./services/push";
 import { PROPERTIES, ROOMMATES } from "./utils/helpers";
 
 const TEST_LOGIN = import.meta.env.VITE_TEST_LOGIN === "true";
+
+// Accesso personalizzato per la gestione social: questa email vede solo
+// la pagina con tutti gli annunci e i caroselli Instagram.
+const EMAIL_SOCIAL = ["muse@gmail.com"];
 
 function AppAutenticata() {
   const { profilo, contatti, caricamento } = useUtente();
@@ -58,7 +64,8 @@ function AppAutenticata() {
     <>
       <header className="topbar">
         <Link to="/" className="brand">
-          Affitto Bologna
+          <img src="/logo.png" alt="" className="brand__logo" />
+          <span>Affitto Bologna</span>
         </Link>
       </header>
 
@@ -96,9 +103,44 @@ function PaginaPubblica({ children }) {
     <>
       <header className="topbar">
         <Link to="/" className="brand">
-          Affitto Bologna
+          <img src="/logo.png" alt="" className="brand__logo" />
+          <span>Affitto Bologna</span>
         </Link>
+        <nav className="topbar__nav" aria-label="Sezioni pubbliche">
+          <NavLink
+            to="/casa"
+            className={({ isActive }) =>
+              "topbar__voce" + (isActive ? " is-attiva" : "")
+            }
+          >
+            🏠 Case
+          </NavLink>
+          <NavLink
+            to="/coinquilini"
+            className={({ isActive }) =>
+              "topbar__voce" + (isActive ? " is-attiva" : "")
+            }
+          >
+            👥 Coinquilini
+          </NavLink>
+        </nav>
         <div className="topbar__destra">
+          <Link
+            to="/preferiti"
+            className="topbar__icona"
+            aria-label="Preferiti: serve un account"
+            title="Preferiti: serve un account"
+          >
+            ❤️
+          </Link>
+          <Link
+            to="/notifiche"
+            className="topbar__icona"
+            aria-label="Notifiche: serve un account"
+            title="Notifiche: serve un account"
+          >
+            🔔
+          </Link>
           <Link to="/" className="topbar__accesso">
             Accedi
           </Link>
@@ -129,7 +171,46 @@ function AppPubblica() {
         path="/coinquilino/:id"
         element={<PaginaPubblica><DettaglioAnnuncio tipo={ROOMMATES} /></PaginaPubblica>}
       />
-      <Route path="/chat" element={<Navigate to="/" replace />} />
+      <Route
+        path="/chat"
+        element={
+          <PaginaPubblica>
+            <AccessoRichiesto tipo="chat" variante="pagina" />
+          </PaginaPubblica>
+        }
+      />
+      <Route
+        path="/notifiche"
+        element={
+          <PaginaPubblica>
+            <AccessoRichiesto tipo="notifiche" variante="pagina" />
+          </PaginaPubblica>
+        }
+      />
+      <Route
+        path="/preferiti"
+        element={
+          <PaginaPubblica>
+            <AccessoRichiesto tipo="preferiti" variante="pagina" />
+          </PaginaPubblica>
+        }
+      />
+      <Route
+        path="/profilo"
+        element={
+          <PaginaPubblica>
+            <AccessoRichiesto tipo="generico" variante="pagina" />
+          </PaginaPubblica>
+        }
+      />
+      <Route
+        path="/annunci"
+        element={
+          <PaginaPubblica>
+            <AccessoRichiesto tipo="generico" variante="pagina" />
+          </PaginaPubblica>
+        }
+      />
       {/* Pagina di accesso ai profili di prova: esiste solo con
           VITE_TEST_LOGIN=true al momento del build. */}
       {TEST_LOGIN && <Route path="/accesso-test" element={<AccessoTest />} />}
@@ -163,7 +244,11 @@ function App() {
       {loading ? (
         <Caricamento />
       ) : user ? (
-        <AppAutenticata key={user.uid} />
+        EMAIL_SOCIAL.includes((user.email || "").toLowerCase()) ? (
+          <AreaSocial key={user.uid} />
+        ) : (
+          <AppAutenticata key={user.uid} />
+        )
       ) : (
         <AppPubblica />
       )}

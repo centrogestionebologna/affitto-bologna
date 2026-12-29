@@ -16,6 +16,7 @@ import {
 
 import { auth, db } from "../firebase";
 import { inviaNotificaPush } from "./push";
+import { inviaNotificaAdmin } from "./notificheAdmin";
 import {
   abbreviaNomeCompleto,
   nomePubblico,
@@ -158,6 +159,12 @@ await setDoc(doc(db, "contactRequests", `${utente.uid}_${annuncio.id}`), {
     listingId: annuncio.id,
     listingType: tipo,
   });
+
+  inviaNotificaAdmin(
+    "richiestaContatto",
+    `${nome} vuole contattare per "${annuncio.title}"`,
+    { listingId: annuncio.id, listingType: tipo }
+  );
 }
 
 // Richiesta di contatto nata da un messaggio in chat: il contatto nascosto
@@ -214,6 +221,12 @@ export async function inviaRichiestaContattoChat(messaggio, intro) {
     listingId,
     listingType: "chat",
   });
+
+  inviaNotificaAdmin(
+    "richiestaContatto",
+    `${nome} vuole contattare un utente della chat`,
+    { url: "/chat" }
+  );
 }
 
 // Il proprietario approva o rifiuta; il richiedente riceve sempre una notifica
@@ -266,6 +279,12 @@ export async function inviaSegnalazione(annuncio, tipo, motivo, dettagli) {
   }
 
   await batch.commit();
+
+  inviaNotificaAdmin(
+    "segnalazione",
+    `${nomeCorrente()} ha segnalato "${annuncio.title}": ${motivo}`,
+    { listingId: annuncio.id, listingType: tipo }
+  );
 }
 
 // Dati pubblici nel documento users, telefono ed email in userContacts (privati)

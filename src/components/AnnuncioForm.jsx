@@ -1,13 +1,6 @@
 import { useState } from "react";
-import {
-  addDoc,
-  collection,
-  doc,
-  serverTimestamp,
-  updateDoc,
-} from "firebase/firestore";
 
-import { auth, db } from "../firebase";
+import { auth } from "../firebase";
 import PhotoUploader from "./PhotoUploader";
 import SelettoreZone from "./SelettoreZone";
 import {
@@ -15,7 +8,8 @@ import {
   pubblicaInChat,
 } from "../services/annunci";
 import { creaAnnuncioOspite } from "../services/ospiti";
-import { invalidaCacheAnnunci } from "../services/annunciCache";
+import { inviaNotificaAdmin } from "../services/notificheAdmin";
+import { salvaAnnuncioWorker, segnaCacheDaRicaricare } from "../services/annunciCache";
 import {
   DURATE,
   GENERE_PERSONA,
@@ -24,7 +18,6 @@ import {
   OCCUPAZIONI,
   ROOMMATES,
   TIPOLOGIE,
-  generaPublicId,
 } from "../utils/helpers";
 
 const VUOTO = {
@@ -223,37 +216,32 @@ function AnnuncioForm({ tipo, roommateType, iniziale, ospite = false, onSaved, o
         const record = await creaAnnuncioOspite(tipo, dati);
         onSaved("Annuncio pubblicato!", record);
       } else if (modifica) {
-        await updateDoc(doc(db, tipo, iniziale.id), dati);
-        await invalidaCacheAnnunci(
-          [{ tipo, id: iniziale.id }],
-          "modifica annuncio"
-        );
+        await salvaAnnuncioWorker({ tipo, id: iniziale.id, dati });
+        await segnaCacheDaRicaricare([tipo]);
         await notificaModificaAnnuncio(iniziale.id, tipo, dati.title);
+        inviaNotificaAdmin(
+          "annuncioModificato",
+          `Annuncio modificato: "${dati.title}"`,
+          { listingId: iniziale.id, listingType: tipo }
+        );
         onSaved("Annuncio aggiornato!");
       } else {
-        const ref = await addDoc(collection(db, tipo), {
-          ...dati,
-          ownerId: auth.currentUser.uid,
-          publicId: generaPublicId(),
-          status: "active",
-          verified: false,
-          reportsCount: 0,
-          likes: 0,
-          dislikes: 0,
-          createdAt: serverTimestamp(),
-        });
+        const salvato = await salvaAnnuncioWorker({ tipo, dati });
+        const nuovoId = salvato.id;
 
-        await invalidaCacheAnnunci(
-          [{ tipo, id: ref.id }],
-          "nuovo annuncio"
-        );
+        await segnaCacheDaRicaricare([tipo]);
         await pubblicaInChat(
           {
-            id: ref.id,
+            id: nuovoId,
             ...dati,
           },
           tipo,
           "new"
+        );
+        inviaNotificaAdmin(
+          "nuovoAnnuncio",
+          `Nuovo annuncio: "${dati.title}" (${tipo === ROOMMATES ? "Coinquilini" : "Casa"})`,
+          { listingId: nuovoId, listingType: tipo }
         );
         onSaved("Annuncio pubblicato!");
       }

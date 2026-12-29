@@ -4,6 +4,7 @@ import { doc, serverTimestamp, setDoc } from "firebase/firestore";
 import { auth, db } from "../firebase";
 import useRecensioni from "../hooks/useRecensioni";
 import { nomeCorrente } from "../services/annunci";
+import { inviaNotificaAdmin } from "../services/notificheAdmin";
 import { abbreviaNomeCompleto } from "../utils/helpers";
 
 export function Stelle({ valore = 0 }) {
@@ -71,6 +72,13 @@ function FormRecensione({ userId, mia, ricarica }) {
         createdAt: serverTimestamp(),
       });
       setMessaggio(mia ? "Recensione aggiornata." : "Recensione pubblicata.");
+      if (!mia) {
+        inviaNotificaAdmin(
+          "recensione",
+          `${nomeCorrente()} ha lasciato una recensione (${voto}★)`,
+          { url: `/utente/${userId}` }
+        );
+      }
       await ricarica();
     } catch (error) {
       console.error(error);

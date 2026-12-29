@@ -4,6 +4,7 @@ import { useNavigate } from "react-router-dom";
 import { doc, getDoc } from "firebase/firestore";
 
 import { auth, db } from "../firebase";
+import AccessoRichiesto from "./AccessoRichiesto";
 import {
   inviaRichiestaContatto,
   inviaSegnalazione,
@@ -250,23 +251,40 @@ function SegnalaModal({ annuncio, tipo, chiudi }) {
 function AzioniAnnuncio({ annuncio, tipo, salvato, onToggleSalva }) {
   const navigate = useNavigate();
   const [segnalaAperto, setSegnalaAperto] = useState(false);
+  const [avvisoOspite, setAvvisoOspite] = useState(null);
   const utente = auth.currentUser;
 
   // Gli ospiti vedono l'annuncio, ma contatti, link e preferiti sono
-  // riservati a chi ha un account.
+  // riservati a chi ha un account. Il click apre un avviso chiaro, senza
+  // portare subito via dalla pagina.
   if (!utente) {
     return (
       <div className="azioni-ospite">
-        <button
-          type="button"
-          className="btn btn--primario"
-          onClick={() => navigate("/", { state: { motivo: "contatto" } })}
-        >
-          🔐 Accedi per contattare
-        </button>
+        <div className="azioni-ospite__bottoni">
+          <button
+            type="button"
+            className="btn btn--fav"
+            onClick={() => setAvvisoOspite("salva")}
+          >
+            🤍 Salva
+          </button>
+          <button
+            type="button"
+            className="btn btn--primario"
+            onClick={() => setAvvisoOspite("contatto")}
+          >
+            🔐 Accedi per contattare
+          </button>
+        </div>
         <p className="tenue">
-          Contatti e link sono visibili solo agli utenti registrati.
+          Salva, contatti, notifiche e chat sono per gli utenti registrati.
         </p>
+        {avvisoOspite && (
+          <AccessoRichiesto
+            tipo={avvisoOspite}
+            onChiudi={() => setAvvisoOspite(null)}
+          />
+        )}
       </div>
     );
   }

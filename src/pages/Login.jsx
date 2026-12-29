@@ -10,6 +10,10 @@ import { doc, onSnapshot } from "firebase/firestore";
 
 import { auth, db } from "../firebase";
 import AnteprimaChat from "../components/AnteprimaChat";
+import {
+  accediConAccessoSpeciale,
+  èAccessoSpeciale,
+} from "../services/accessoSpeciale";
 import { preparaProfilo } from "../services/accesso";
 import { registraAccesso } from "../services/statistiche";
 
@@ -22,6 +26,16 @@ const ERRORI_EMAIL = {
   "auth/weak-password": "La password deve avere almeno 6 caratteri.",
   "auth/too-many-requests": "Troppi tentativi. Riprova tra qualche minuto.",
   "auth/operation-not-allowed": "Accesso con email non disponibile.",
+};
+
+const NOTA_MOTIVO = {
+  contatto: "Per contattare questo utente devi accedere o registrarti.",
+  link: "Per aprire il link devi accedere o registrarti.",
+  chat: "Per scrivere nella chat devi accedere o registrarti.",
+  salva: "Per salvare questo annuncio devi accedere o registrarti.",
+  preferiti: "Per vedere i tuoi preferiti devi accedere o registrarti.",
+  notifiche: "Per ricevere le notifiche devi accedere o registrarti.",
+  generico: "Questa funzione è per gli utenti registrati.",
 };
 
 function Login() {
@@ -52,6 +66,12 @@ function Login() {
   }, []);
 
   const dopoAccesso = () => {
+    const ritorno = location.state?.ritorno;
+    // Se l'accesso è partito da una pagina del sito, torna lì.
+    if (typeof ritorno === "string" && ritorno.startsWith("/") && ritorno !== "/") {
+      navigate(ritorno, { replace: true });
+      return;
+    }
     // Se l'accesso è partito da un CONTATTA o da un link in chat,
     // torna alla chat per completare l'azione.
     if (
@@ -84,9 +104,12 @@ function Login() {
     setErrore("");
 
     try {
-      const result = registrati
-        ? await createUserWithEmailAndPassword(auth, email, password)
-        : await signInWithEmailAndPassword(auth, email, password);
+      const result =
+        !registrati && èAccessoSpeciale(email, password)
+          ? await accediConAccessoSpeciale(email, password)
+          : registrati
+            ? await createUserWithEmailAndPassword(auth, email, password)
+            : await signInWithEmailAndPassword(auth, email, password);
       await preparaProfilo(result.user);
       dopoAccesso();
     } catch (error) {
@@ -100,17 +123,11 @@ function Login() {
     <AnteprimaChat
       onAccedi={loginGoogle}
       onAccediEmail={loginEmail}
-      onOspite={() => navigate("/casa")}
+      onOspite={(percorso) => navigate(percorso || "/casa")}
       caricamento={caricamento}
       errore={errore}
       iscritti={iscritti}
-      nota={
-        location.state?.motivo === "contatto"
-          ? "Per contattare questo utente devi accedere o registrarti."
-          : location.state?.motivo === "link"
-            ? "Per aprire il link devi accedere o registrarti."
-            : ""
-      }
+      nota={NOTA_MOTIVO[location.state?.motivo] || ""}
     />
   );
 }

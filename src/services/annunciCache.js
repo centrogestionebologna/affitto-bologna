@@ -1,6 +1,4 @@
-import { collection, doc, getDoc, getDocs } from "firebase/firestore";
-
-import { auth, db } from "../firebase";
+import { auth } from "../firebase";
 import { PROPERTIES, ROOMMATES } from "../utils/helpers";
 
 const WORKER_MAPPA =
@@ -145,16 +143,6 @@ function decodificaVoce(array) {
     }
   });
   return annuncio;
-}
-
-function annuncioDaFirestore(id, dati) {
-  const photos = Array.isArray(dati?.photos) ? dati.photos : [];
-  return {
-    id,
-    ...dati,
-    foto: photos[0] || "",
-    fotoN: photos.length,
-  };
 }
 
 function tipoVuoto() {
@@ -356,29 +344,6 @@ async function richiediAnnunci({ tipo = "", rev = null } = {}) {
   }
 }
 
-// Ultimo ripiego se il Worker non risponde: lettura diretta da Firestore
-// (solo utenti registrati, tutti gli annunci).
-async function scaricaDaFirestore() {
-  if (!auth.currentUser) {
-    throw new Error("Worker annunci non disponibile.");
-  }
-
-  const [snapCase, snapCoinq] = await Promise.all([
-    getDocs(collection(db, PROPERTIES)),
-    getDocs(collection(db, ROOMMATES)),
-  ]);
-
-  const mappa = (snap) =>
-    snap.docs.map((documento) =>
-      annuncioDaFirestore(documento.id, documento.data())
-    );
-
-  return {
-    [PROPERTIES]: mappa(snapCase),
-    [ROOMMATES]: mappa(snapCoinq),
-  };
-}
-
 async function sincronizzaTipo(variante, tipo, forza) {
   return conBlocco(variante, async () => {
     let stato = await leggiStato(variante);
@@ -451,16 +416,13 @@ async function sincronizzaTipo(variante, tipo, forza) {
           controllatoAt: adesso - INTERVALLO_CONTROLLO_MS + 60000,
         });
       } else {
-        const diretto = await scaricaDaFirestore();
         const momento = adesso - INTERVALLO_CONTROLLO_MS + 60000;
-        for (const t of [PROPERTIES, ROOMMATES]) {
-          stato = aggiornaTipo(stato, t, {
-            rev: 0,
-            aggiornatoAt: "",
-            controllatoAt: momento,
-            items: diretto[t] || [],
-          });
-        }
+        stato = aggiornaTipo(stato, tipo, {
+          rev: 0,
+          aggiornatoAt: "",
+          controllatoAt: momento,
+          items: [],
+        });
       }
     }
 
@@ -519,16 +481,6 @@ export async function caricaDettaglioAnnuncio(tipo, id) {
     return preparaAnnuncio(dati.annuncio);
   } catch (errore) {
     console.warn("Dettaglio annuncio non disponibile dal Worker:", errore.message);
-    if (utente) {
-      try {
-        const snap = await getDoc(doc(db, tipo, id));
-        if (snap.exists()) {
-          return preparaAnnuncio(annuncioDaFirestore(snap.id, snap.data()));
-        }
-      } catch (errore2) {
-        console.warn("Dettaglio annuncio non letto da Firestore:", errore2.message);
-      }
-    }
     return null;
   }
 }
@@ -622,4 +574,113 @@ export async function invalidaCacheAnnunci(
   } finally {
     await segnaCacheDaRicaricare(tipi);
   }
+}
+
+
+// Chiamata autenticata al Worker per le operazioni sugli annunci (D1).
+async function chiamataWorkerAnnunci(percorso, { method = "GET", body } = {}) {
+  const token = await tokenUtente();
+  if (!token) throw new Error("Devi accedere per questa operazione.");
+  const headers = { Authorization: `Bearer ${token}` };
+  if (body !== undefined) headers["Content-Type"] = "application/json";
+
+  let risposta;
+  try {
+    risposta = await fetch(`${WORKER_MAPPA}${percorso}`, {
+      method,
+      headers,
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+    });
+  } catch (error) {
+    throw new Error("Servizio non raggiungibile. Riprova tra poco.", {
+      cause: error,
+    });
+  }
+
+  let dati = null;
+  try {
+    dati = await risposta.json();
+  } catch {
+    dati = null;
+  }
+  if (!risposta.ok || !dati?.ok) {
+    throw new Error(dati?.error || `Operazione non riuscita (${risposta.status}).`);
+  }
+  return dati;
+}
+
+export async function caricaMieiAnnunci() {
+  const dati = await chiamataWorkerAnnunci("/api/annunci/miei");
+  return {
+    properties: preparaElenco(dati.properties || []),
+    roommateAds: preparaElenco(dati.roommateAds || []),
+  };
+}
+
+export async function caricaAnnunciAdmin() {
+  const dati = await chiamataWorkerAnnunci("/api/admin/annunci");
+  return {
+    properties: preparaElenco(dati.properties || []),
+    roommateAds: preparaElenco(dati.roommateAds || []),
+  };
+}
+
+export async function salvaAnnuncioWorker({ tipo, id = "", dati, campi, ownerId }) {
+  const body = { tipo };
+  if (id) body.id = id;
+  if (dati !== undefined) body.dati = dati;
+  if (campi !== undefined) body.campi = campi;
+  if (ownerId !== undefined) body.ownerId = ownerId;
+  const datiRisposta = await chiamataWorkerAnnunci("/api/annunci/salva", {
+    method: "POST",
+    body,
+  });
+  return {
+    id: datiRisposta.id,
+    annuncio: preparaAnnuncio(datiRisposta.annuncio || {}),
+  };
+}
+
+export async function creaAnnuncioOspiteWorker(tipo, dati) {
+  let risposta;
+  try {
+    risposta = await fetch(`${WORKER_MAPPA}/api/annunci/ospite`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ tipo, dati }),
+    });
+  } catch (error) {
+    throw new Error("Servizio non raggiungibile. Riprova tra poco.", {
+      cause: error,
+    });
+  }
+  const risultato = await risposta.json().catch(() => null);
+  if (!risposta.ok || !risultato?.ok) {
+    throw new Error(
+      risultato?.error || `Pubblicazione non riuscita (${risposta.status}).`
+    );
+  }
+  return risultato;
+}
+
+export async function eliminaAnnuncioOspiteWorker({ listingId, tipo, token }) {
+  let risposta;
+  try {
+    risposta = await fetch(`${WORKER_MAPPA}/api/annunci/elimina-ospite`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ listingId, tipo, token }),
+    });
+  } catch (error) {
+    throw new Error("Servizio non raggiungibile. Riprova tra poco.", {
+      cause: error,
+    });
+  }
+  const risultato = await risposta.json().catch(() => null);
+  if (!risposta.ok || !risultato?.ok) {
+    throw new Error(
+      risultato?.error || `Eliminazione non riuscita (${risposta.status}).`
+    );
+  }
+  return risultato;
 }

@@ -5,9 +5,12 @@ import AnnuncioPopup from "./AnnuncioPopup";
 import {
   PROPERTIES,
   ROOMMATES,
+  chiCercaDaPreferenze,
   chiSono,
   dataLeggibile,
   testoGenere,
+  testoOpzione,
+  testoPreferenzaGenere,
   totaleMensile,
   zoneAnnuncio,
 } from "../utils/helpers";
@@ -48,12 +51,22 @@ export function ListingInfo({ a, tipo, anteprima = false }) {
   const tipologie = a.propertyTypes?.length
     ? a.propertyTypes.join(", ")
     : a.propertyType;
-  // Gli annunci automatici di ricerca non hanno un profilo "Chi sono":
-  // in quel caso mostrano i requisiti (occupazione, animali, fumo).
-  const profiloAssente =
-    cerco && a.selfInfo && !a.selfInfo.gender && !a.selfInfo.occupation;
-  const nuovoCerco = cerco && Boolean(a.selfInfo) && !profiloAssente;
-  const righeChiSono = nuovoCerco ? chiSono(a) : [];
+  // Per chi cerca:
+  // - se c'è il profilo "Chi sono" (annuncio scritto dal sito), mostra
+  //   quel profilo e a parte la preferenza sui coinquilini;
+  // - se manca (annunci importati), genere e occupazione descrivono
+  //   la persona che cerca e vanno mostrati come "Chi cerca".
+  const haProfiloChiSono =
+    cerco && Boolean(a.selfInfo?.gender || a.selfInfo?.occupation);
+  const righeChiCerca = cerco
+    ? haProfiloChiSono
+      ? chiSono(a)
+      : chiCercaDaPreferenze(a)
+    : [];
+  const preferenzaGenereCerco =
+    cerco && haProfiloChiSono
+      ? testoPreferenzaGenere(a.genderPreference)
+      : "";
 
   const speseQuantificate = Number(a.expensesAmount) > 0;
   const prezzo = cerco ? (
@@ -90,18 +103,26 @@ export function ListingInfo({ a, tipo, anteprima = false }) {
     </p>
   );
 
-  const genereTesto = testoGenere(a.genderPreference);
+  const genereTesto = cerco ? "" : testoGenere(a.genderPreference);
   const genere = genereTesto ? <p>{genereTesto}</p> : null;
 
   const dataTesto = a.availableFrom
     ? `${cerco ? "Cerco da" : "Disponibile dal"} ${dataLeggibile(a.availableFrom)}`
     : "";
-  const durataTesto = a.durationPreference
-    ? a.durationPreference === "Indifferente"
-      ? "Durata indifferente"
-      : a.durationPreference
-    : "";
+  const durataTesto = testoOpzione(a.durationPreference);
   const quando = [dataTesto, durataTesto].filter(Boolean).join(" • ");
+
+  const occupazioneTesto = testoOpzione(a.occupationPreference);
+  const occupationPreferenceVisibile =
+    occupazioneTesto === "Solo studenti" ? (
+      <>🎓 Solo studenti</>
+    ) : occupazioneTesto === "Solo lavoratori" ? (
+      <>💼 Solo lavoratori</>
+    ) : occupazioneTesto === "Studenti e lavoratori" ? (
+      <>🎓💼 Studenti e lavoratori</>
+    ) : (
+      ""
+    );
 
   const deposito = a.deposit > 0 && <p>🔒 Deposito cauzionale: € {a.deposit}</p>;
   const caparra =
@@ -153,20 +174,23 @@ export function ListingInfo({ a, tipo, anteprima = false }) {
 
       {genere}
 
-      {nuovoCerco ? (
-        righeChiSono.length > 0 && <p>🙋 Chi sono: {righeChiSono.join(" • ")}</p>
+      {cerco ? (
+        <>
+          {righeChiCerca.length > 0 && (
+            <p>🙋 Chi cerca: {righeChiCerca.join(" • ")}</p>
+          )}
+
+          {preferenzaGenereCerco && (
+            <p>
+              👥 {tipo === ROOMMATES ? "Coinquilini preferiti" : "Preferenza di genere"}:{" "}
+              {preferenzaGenereCerco}
+            </p>
+          )}
+        </>
       ) : (
         <>
-          {["Solo studenti", "Solo lavoratori", "Studenti e lavoratori"].includes(
-            a.occupationPreference
-          ) && (
-            <p>
-              {a.occupationPreference === "Solo studenti" && <>🎓 Solo studenti</>}
-              {a.occupationPreference === "Solo lavoratori" && <>💼 Solo lavoratori</>}
-              {a.occupationPreference === "Studenti e lavoratori" && (
-                <>🎓💼 Studenti e lavoratori</>
-              )}
-            </p>
+          {occupationPreferenceVisibile && (
+            <p>{occupationPreferenceVisibile}</p>
           )}
 
           {typeof a.petsAllowed === "boolean" && (
@@ -194,7 +218,11 @@ function ListingCard({ annuncio: a, tipo, compatta = false, children, onApri }) 
   return (
     <>
     <article
-      className={"card" + (compatta ? " card--compatta" : "")}
+      className={
+        "card" +
+        (compatta ? " card--compatta" : "") +
+        (tipo === ROOMMATES ? " card--coinq" : " card--casa")
+      }
       onClick={apri}
       role="link"
       tabIndex={0}
@@ -203,14 +231,18 @@ function ListingCard({ annuncio: a, tipo, compatta = false, children, onApri }) 
       }}
     >
       <div className="card__riga">
-        {foto && (
-          <div className="card__foto">
+        <div className={"card__foto" + (foto ? "" : " card__foto--vuota")}>
+          {foto ? (
             <img src={foto} alt={a.title} loading="lazy" />
-            {fotoN > 1 && (
-              <span className="card__conteggio">📷 {fotoN}</span>
-            )}
-          </div>
-        )}
+          ) : (
+            <span className="card__foto-icona" aria-hidden="true">
+              {tipo === ROOMMATES ? "🛏️" : "🏡"}
+            </span>
+          )}
+          {fotoN > 1 && (
+            <span className="card__conteggio">📷 {fotoN}</span>
+          )}
+        </div>
 
         <div className="card__corpo">
           {!compatta && <StatoRiga a={a} tipo={tipo} />}

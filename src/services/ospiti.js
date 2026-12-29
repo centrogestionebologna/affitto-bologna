@@ -1,18 +1,10 @@
-import {
-  addDoc,
-  collection,
-  deleteDoc,
-  doc,
-  serverTimestamp,
-  updateDoc,
-  writeBatch,
-} from "firebase/firestore";
+import { addDoc, collection, serverTimestamp } from "firebase/firestore";
 
 import { db } from "../firebase";
-import { generaPublicId, riepilogoChat } from "../utils/helpers";
-import { sincronizzaAnnuncioEliminato } from "./sincronia";
+import { riepilogoChat } from "../utils/helpers";
 import {
-  invalidaCacheAnnunci,
+  creaAnnuncioOspiteWorker,
+  eliminaAnnuncioOspiteWorker,
   segnaCacheDaRicaricare,
 } from "./annunciCache";
 
@@ -46,48 +38,24 @@ function scriviAnnunciOspite(lista) {
 }
 
 export async function creaAnnuncioOspite(tipo, dati) {
-  const listingRef = doc(collection(db, tipo));
-  const token = tokenCasuale();
-  const batch = writeBatch(db);
+  const risultato = await creaAnnuncioOspiteWorker(tipo, dati);
 
-  const payload = {
-    ...dati,
-    ownerId: "",
-    guest: true,
-    contactInApp: false,
-    publicId: generaPublicId(),
-    status: "active",
-    verified: false,
-    reportsCount: 0,
-    likes: 0,
-    dislikes: 0,
-    createdAt: serverTimestamp(),
+  const record = {
+    id: risultato.id,
+    tipo: risultato.tipo || tipo,
+    token: risultato.token,
+    createdAt: risultato.createdAt || Date.now(),
+    title: risultato.title || dati.title || "",
   };
 
-  batch.set(listingRef, payload);
-  batch.set(doc(db, "guestListingSecrets", listingRef.id), {
-    listingId: listingRef.id,
-    token,
-    deleted: false,
-    createdAt: serverTimestamp(),
-  });
-
-  await batch.commit();
-  await invalidaCacheAnnunci(
-    [{ tipo, id: listingRef.id }],
-    "nuovo annuncio ospite",
-    token
-  );
-
-  // Ogni annuncio creato viene annunciato anche in chat.
   try {
     await addDoc(collection(db, "chatMessages"), {
       type: "listing",
       event: "new",
-      text: riepilogoChat({ id: listingRef.id, ...payload }, tipo),
-      listingId: listingRef.id,
+      text: riepilogoChat({ id: record.id, ...dati }, tipo),
+      listingId: record.id,
       listingType: tipo,
-      listingTitle: payload.title || "",
+      listingTitle: record.title,
       senderId: "",
       createdAt: serverTimestamp(),
     });
@@ -95,13 +63,7 @@ export async function creaAnnuncioOspite(tipo, dati) {
     console.error("Messaggio in chat non creato", error);
   }
 
-  const record = {
-    id: listingRef.id,
-    tipo,
-    token,
-    createdAt: Date.now(),
-    title: payload.title,
-  };
+  await segnaCacheDaRicaricare([tipo]);
 
   const lista = [
     record,
@@ -120,27 +82,15 @@ export async function eliminaAnnuncioOspite(record) {
     throw new Error("Tempo scaduto: non puoi più eliminare questo annuncio.");
   }
 
-  const segretoRef = doc(db, "guestListingSecrets", record.id);
-
-  // Il token segreto autorizza l'eliminazione nelle regole Firestore.
-  await updateDoc(segretoRef, {
-    deleted: true,
-    deletedWith: record.token,
+  await eliminaAnnuncioOspiteWorker({
+    listingId: record.id,
+    tipo: record.tipo,
+    token: record.token,
   });
-  await deleteDoc(doc(db, record.tipo, record.id));
-
-  try {
-    await deleteDoc(segretoRef);
-  } catch (error) {
-    console.error("Segreto dell'annuncio ospite non rimosso", error);
-  }
 
   scriviAnnunciOspite(
     leggiAnnunciOspite().filter((x) => x.id !== record.id)
   );
-
-  // I messaggi in chat collegati all'annuncio vengono tolti dalla chat.
-  await sincronizzaAnnuncioEliminato(record.id, record.tipo);
   await segnaCacheDaRicaricare([record.tipo]);
 }
 

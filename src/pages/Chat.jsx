@@ -22,6 +22,7 @@ import useUtente from "../hooks/useUtente";
 import { registraAccesso } from "../services/statistiche";
 import { archiviaEdEliminaMessaggio } from "../services/chat";
 import { pubblicaAnnuncioDaMessaggio } from "../services/sincronia";
+import { inviaNotificaAdmin } from "../services/notificheAdmin";
 import { ricordaAnnuncioOspiteLocale } from "../services/ospiti";
 import {
   caricaAnnunci,
@@ -29,6 +30,7 @@ import {
 } from "../services/annunciCache";
 import {
   ROOMMATES,
+  corpoAnnuncioChat,
   etichettaAnnuncioChat,
   messaggioAnnuncio,
   nomePubblico,
@@ -354,6 +356,14 @@ const [indiceFissato, setIndiceFissato] = useState(0);
     try {
       await batch.commit();
       setTesto("");
+
+      if (utente) {
+        inviaNotificaAdmin(
+          "messaggioChat",
+          `${nomeMio}: ${testoMascherato.slice(0, 140)}`,
+          { url: "/chat" }
+        );
+      }
 
       // Ogni messaggio viene esaminato dall'AI: se è un annuncio viene
       // pubblicato tra gli annunci del sistema. L'invio non dipende da questo.
@@ -912,7 +922,7 @@ useEffect(() => {
                     {m.event === "reactivated" ? " · Di nuovo disponibile" : ""}
                   </span>
                   <span className="chat__annuncio-testo" style={{ whiteSpace: "pre-line" }}>
-                    {testoAnnuncioChat(m, catalogo)}
+                    {corpoAnnuncioChat(m, catalogo)}
                   </span>
                   <div className="chat__annuncio-azioni">
                     <button

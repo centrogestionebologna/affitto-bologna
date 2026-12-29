@@ -9,6 +9,7 @@ import {
   ROOMMATES,
   ZONE_MAPPA,
   classeBordoGenere,
+  intentoAnnuncio,
   totaleMensile,
   zoneAnnuncio,
 } from "../utils/helpers";
@@ -195,8 +196,39 @@ const CACHE_POSIZIONI_CIVICHE = new Map();
 
 // Calcola il punto di ogni annuncio: via (a metà strada), civico se
 // disponibile, oppure centro della zona come ripiego.
-function calcolaPosizioni(annunci, posizioniCiviche = {}) {
-  return annunci.map((annuncio) => {
+// Chi cerca casa o posto letto in più zone compare in tutte le zone scelte,
+// una alla volta, sulla mappa pubblica.
+function calcolaPosizioni(annunci, posizioniCiviche = {}, espandiZone = true) {
+  return annunci.flatMap((annuncio) => {
+    const zoneScelte = [
+      ...new Set(
+        zoneAnnuncio(annuncio)
+          .map((zona) => zonaUfficiale(zona))
+          .filter(Boolean)
+      ),
+    ];
+    if (
+      espandiZone &&
+      intentoAnnuncio(annuncio) === "cerco" &&
+      zoneScelte.length > 1
+    ) {
+      const punti = zoneScelte
+        .map((nome) => ({ nome, centro: ZONA_PER_NOME[nome]?.centro }))
+        .filter((z) => Array.isArray(z.centro));
+      if (punti.length > 0) {
+        return punti.map(({ nome, centro }) => ({
+          annuncio,
+          posizione: {
+            lat: centro[0],
+            lng: centro[1],
+            tipo: "zona",
+            via: "",
+            zona: nome,
+          },
+        }));
+      }
+    }
+
     const datiVia = viaAnnuncio(annuncio);
     let lat = null;
     let lng = null;
@@ -230,7 +262,7 @@ function calcolaPosizioni(annunci, posizioniCiviche = {}) {
         tipo = "zona";
       }
     }
-    if (lat === null) return { annuncio, posizione: null };
+    if (lat === null) return [{ annuncio, posizione: null }];
 
     const zonaPoligono = zonaDaPunto(lat, lng);
     const zona =
@@ -238,10 +270,12 @@ function calcolaPosizioni(annunci, posizioniCiviche = {}) {
       zonaUfficiale(annuncio.zone) ||
       comune ||
       "";
-    return {
-      annuncio,
-      posizione: { lat, lng, tipo, via, zona },
-    };
+    return [
+      {
+        annuncio,
+        posizione: { lat, lng, tipo, via, zona },
+      },
+    ];
   });
 }
 
@@ -261,7 +295,7 @@ function MappaAnnunci({ annunci = [], tipo, singolo = false }) {
   const timerTapRef = useRef(null);
   const [vistaSingola] = useState(() => {
     if (!singolo || !annunci[0]) return null;
-    const pos = calcolaPosizioni([annunci[0]], {})[0]?.posizione;
+    const pos = calcolaPosizioni([annunci[0]], {}, false)[0]?.posizione;
     if (!pos) return null;
     if (pos.tipo === "via" || pos.tipo === "civico") {
       return { tipo: "punto", lat: pos.lat, lng: pos.lng };
@@ -356,8 +390,8 @@ function MappaAnnunci({ annunci = [], tipo, singolo = false }) {
   }, [indirizziCivici]);
 
   const posizionate = useMemo(
-    () => calcolaPosizioni(annunci, posizioniCiviche),
-    [annunci, posizioniCiviche]
+    () => calcolaPosizioni(annunci, posizioniCiviche, !singolo),
+    [annunci, posizioniCiviche, singolo]
   );
 
   // Annunci senza una posizione valida (né via né zona).
@@ -588,26 +622,26 @@ function MappaAnnunci({ annunci = [], tipo, singolo = false }) {
           popupAnchor: [0, -18],
         });
       } else {
-        // Più annunci nello stesso punto: fino a tre monete impilate.
-        // Il numero totale compare nel badge quando gli annunci sono di più.
-        const visibili = lista.slice(0, 3);
-        const monete = visibili
-          .map(({ a }, i) => {
-            const offset = (visibili.length - 1 - i) * 7;
-            return `<span class="${classiPer(a)} mappa-pin-stack__moneta" style="left:${offset}px;top:${offset}px;z-index:${i + 1}">${emoji}</span>`;
-          })
-          .join("");
-        const badge =
-          totale > 3
-            ? `<span class="mappa-pin-stack__badge">${totale}</span>`
-            : "";
+        // Più annunci nello stesso punto: un solo cerchio con il numero.
+        // Il cerchio cresce un poco con il conteggio, per restare leggibile.
+        const dimensione = totale >= 100 ? 50 : totale >= 10 ? 44 : 38;
+        const classeDimensione =
+          totale >= 100
+            ? "mappa-pin--gruppo-grande"
+            : totale >= 10
+              ? "mappa-pin--gruppo-medio"
+              : "";
+        const classeTipo =
+          tipo === ROOMMATES
+            ? "mappa-pin--gruppo-coinq"
+            : "mappa-pin--gruppo-casa";
 
         icona = L.divIcon({
           className: "mappa-pin-wrap",
-          html: `<span class="mappa-pin-stack">${monete}${badge}</span>`,
-          iconSize: [48, 48],
-          iconAnchor: [24, 24],
-          popupAnchor: [0, -20],
+          html: `<span class="mappa-pin mappa-pin--gruppo ${classeTipo} ${classeDimensione}">${totale}</span>`,
+          iconSize: [dimensione, dimensione],
+          iconAnchor: [dimensione / 2, dimensione / 2],
+          popupAnchor: [0, -dimensione / 2 - 2],
         });
       }
 

@@ -365,7 +365,9 @@ service cloud.firestore {
       allow create: if attivo()
         && request.resource.data.keys().hasOnly(['userId', 'title', 'body', 'url', 'tag', 'createdAt'])
         && request.resource.data.userId is string
-        && request.resource.data.userId != request.auth.uid
+        // La notifica di prova può essere inviata a sé stessi (tag "test").
+        && (request.resource.data.userId != request.auth.uid
+            || request.resource.data.get('tag', '') == 'test')
         && exists(/databases/$(database)/documents/users/$(request.resource.data.userId))
         && request.resource.data.title is string
         && request.resource.data.title.size() > 0
@@ -415,6 +417,27 @@ service cloud.firestore {
         && (isAdmin()
             || (signed() && contatoreIscrittiValido(request.resource.data, resource.data)));
       allow delete: if isAdmin();
+    }
+
+    // Preferenze delle notifiche push di chat e nuovi annunci: ognuno
+    // legge e scrive solo le proprie. Le legge anche il Worker push.
+    match /preferenzeNotifiche/{uid} {
+      allow read, delete: if signed() && request.auth.uid == uid;
+      allow create, update: if signed()
+        && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly([
+          'chat', 'annunci', 'case', 'coinquilini', 'tipologie', 'zone',
+          'intento', 'updatedAt'
+        ])
+        && request.resource.data.get('chat', true) is bool
+        && request.resource.data.get('annunci', true) is bool
+        && request.resource.data.get('case', true) is bool
+        && request.resource.data.get('coinquilini', true) is bool
+        && request.resource.data.get('tipologie', []) is list
+        && request.resource.data.get('tipologie', []).size() <= 20
+        && request.resource.data.get('zone', []) is list
+        && request.resource.data.get('zone', []).size() <= 120
+        && request.resource.data.get('intento', 'tutti') in ['tutti', 'offro', 'cerco'];
     }
 
     // Dispositivi iscritti alle notifiche push: ognuno vede solo i propri.

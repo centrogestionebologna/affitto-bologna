@@ -1710,7 +1710,165 @@ function nomeDocumento(env, path) {
   return `projects/${PROJECT_ID}/databases/(default)/documents/${path}`;
 }
 
+const D1_TIPI_ANNUNCI = [COLLEZIONE_PROPERTIES, COLLEZIONE_ROOMMATES];
+
+function d1Db(env) {
+  if (!env?.ANNUNCI_DB) {
+    throw new Error("Database annunci D1 non configurato.");
+  }
+  return env.ANNUNCI_DB;
+}
+
+function percorsoDaNome(nome) {
+  const testo = String(nome || "");
+  const indice = testo.indexOf("/documents/");
+  return indice >= 0 ? testo.slice(indice + "/documents/".length) : "";
+}
+
+function tipoAnnuncioDaPath(path) {
+  const m = /^(properties|roommateAds)\/([^/]+)$/.exec(path);
+  return m ? { tipo: m[1], id: m[2] } : null;
+}
+
+function segretoDaPath(path) {
+  const m = /^guestListingSecrets\/([^/]+)$/.exec(path);
+  return m ? m[1] : null;
+}
+
+async function d1LeggiAnnuncio(env, tipo, id) {
+  const riga = await d1Db(env)
+    .prepare("SELECT dati FROM annunci WHERE tipo = ? AND id = ?")
+    .bind(tipo, id)
+    .first();
+  if (!riga) return null;
+  try {
+    const dati = JSON.parse(riga.dati);
+    return dati && typeof dati === "object" ? dati : null;
+  } catch {
+    return null;
+  }
+}
+
+async function d1SalvaAnnuncio(env, tipo, id, campi, maschera = null) {
+  let dati = campi && typeof campi === "object" ? { ...campi } : {};
+  if (maschera && Array.isArray(maschera)) {
+    const esistente = (await d1LeggiAnnuncio(env, tipo, id)) || {};
+    const aggiornato = { ...esistente };
+    for (const campo of maschera) {
+      if (campo in dati) aggiornato[campo] = dati[campo];
+    }
+    dati = aggiornato;
+  }
+  delete dati.id;
+  await d1Db(env)
+    .prepare(
+      "INSERT INTO annunci (tipo, id, dati, aggiornato_at) VALUES (?, ?, ?, ?) " +
+        "ON CONFLICT(tipo, id) DO UPDATE SET dati = excluded.dati, aggiornato_at = excluded.aggiornato_at"
+    )
+    .bind(tipo, id, JSON.stringify(dati), Date.now())
+    .run();
+  return dati;
+}
+
+async function d1EliminaAnnuncio(env, tipo, id) {
+  await d1Db(env)
+    .prepare("DELETE FROM annunci WHERE tipo = ? AND id = ?")
+    .bind(tipo, id)
+    .run();
+}
+
+async function d1TuttiAnnunci(env, tipo) {
+  const risultato = await d1Db(env)
+    .prepare("SELECT id, dati FROM annunci WHERE tipo = ? ORDER BY aggiornato_at DESC")
+    .bind(tipo)
+    .all();
+  const lista = [];
+  for (const riga of risultato?.results || []) {
+    try {
+      const dati = JSON.parse(riga.dati);
+      if (dati && typeof dati === "object") {
+        lista.push({ ...dati, id: riga.id });
+      }
+    } catch {
+      // riga non valida: si ignora
+    }
+  }
+  return lista;
+}
+
+async function d1LeggiSegreto(env, id) {
+  const riga = await d1Db(env)
+    .prepare("SELECT dati FROM segreti_ospiti WHERE id = ?")
+    .bind(id)
+    .first();
+  if (!riga) return null;
+  try {
+    return JSON.parse(riga.dati);
+  } catch {
+    return null;
+  }
+}
+
+async function d1SalvaSegreto(env, id, dati) {
+  await d1Db(env)
+    .prepare(
+      "INSERT INTO segreti_ospiti (id, dati, aggiornato_at) VALUES (?, ?, ?) " +
+        "ON CONFLICT(id) DO UPDATE SET dati = excluded.dati, aggiornato_at = excluded.aggiornato_at"
+    )
+    .bind(id, JSON.stringify(dati || {}), Date.now())
+    .run();
+}
+
+async function d1EliminaSegreto(env, id) {
+  await d1Db(env)
+    .prepare("DELETE FROM segreti_ospiti WHERE id = ?")
+    .bind(id)
+    .run();
+}
+
+function annunciDaD1ConFiltri(lista, filtri, massimo = 500) {
+  let risultato = lista;
+  for (const filtro of filtri || []) {
+    const [campo, valore, operatore = "EQUAL"] = filtro;
+    risultato = risultato.filter((doc) => {
+      const attuale = doc[campo];
+      switch (operatore) {
+        case "EQUAL":
+        case "==":
+          return attuale === valore;
+        case "NOT_EQUAL":
+        case "!=":
+          return attuale !== valore;
+        case "IN":
+          return Array.isArray(valore) && valore.includes(attuale);
+        case "ARRAY_CONTAINS":
+          return Array.isArray(attuale) && attuale.includes(valore);
+        case "GREATER_THAN":
+          return attuale > valore;
+        case "GREATER_THAN_OR_EQUAL":
+          return attuale >= valore;
+        case "LESS_THAN":
+          return attuale < valore;
+        case "LESS_THAN_OR_EQUAL":
+          return attuale <= valore;
+        default:
+          return true;
+      }
+    });
+  }
+  return risultato.slice(0, massimo);
+}
+
+async function annunciDaD1ConFiltriAsync(env, tipo, filtri, massimo = 500) {
+  const lista = await d1TuttiAnnunci(env, tipo);
+  return annunciDaD1ConFiltri(lista, filtri, massimo);
+}
+
 async function fsQuery(env, collectionId, filtri = [], massimo = 500) {
+  if (D1_TIPI_ANNUNCI.includes(collectionId)) {
+    return annunciDaD1ConFiltriAsync(env, collectionId, filtri, massimo);
+  }
+
   const token = await tokenFirestore(env);
   const structuredQuery = {
     from: [{ collectionId }],
@@ -1757,9 +1915,43 @@ async function fsQuery(env, collectionId, filtri = [], massimo = 500) {
 async function fsCommit(env, writes) {
   if (writes.length === 0) return;
 
+  const scrittureFirestore = [];
+  for (const write of writes) {
+    const path = write.update
+      ? percorsoDaNome(write.update.name)
+      : write.delete
+        ? percorsoDaNome(write.delete)
+        : "";
+    const annuncio = tipoAnnuncioDaPath(path);
+    if (annuncio) {
+      if (write.delete) {
+        await d1EliminaAnnuncio(env, annuncio.tipo, annuncio.id);
+      } else {
+        const campi = fromFields(write.update.fields || {});
+        const maschera = write.updateMask?.fieldPaths || null;
+        await d1SalvaAnnuncio(env, annuncio.tipo, annuncio.id, campi, maschera);
+      }
+      continue;
+    }
+
+    const segretoId = segretoDaPath(path);
+    if (segretoId) {
+      if (write.delete) {
+        await d1EliminaSegreto(env, segretoId);
+      } else {
+        await d1SalvaSegreto(env, segretoId, fromFields(write.update.fields || {}));
+      }
+      continue;
+    }
+
+    scrittureFirestore.push(write);
+  }
+
+  if (scrittureFirestore.length === 0) return;
+
   const token = await tokenFirestore(env);
-  for (let i = 0; i < writes.length; i += 400) {
-    const gruppo = writes.slice(i, i + 400);
+  for (let i = 0; i < scrittureFirestore.length; i += 400) {
+    const gruppo = scrittureFirestore.slice(i, i + 400);
     const risposta = await fetch(`${FIRESTORE_BASE}:commit`, {
       method: "POST",
       headers: {
@@ -1777,6 +1969,17 @@ async function fsCommit(env, writes) {
 }
 
 async function fsSalvaDocumento(env, path, dati) {
+  const annuncio = tipoAnnuncioDaPath(path);
+  if (annuncio) {
+    await d1SalvaAnnuncio(env, annuncio.tipo, annuncio.id, dati);
+    return;
+  }
+  const segretoId = segretoDaPath(path);
+  if (segretoId) {
+    await d1SalvaSegreto(env, segretoId, dati);
+    return;
+  }
+
   const token = await tokenFirestore(env);
   const risposta = await fetch(`${FIRESTORE_BASE}/${path}`, {
     method: "PATCH",
@@ -1794,6 +1997,15 @@ async function fsSalvaDocumento(env, path, dati) {
 }
 
 async function fsLeggiDocumento(env, path) {
+  const annuncio = tipoAnnuncioDaPath(path);
+  if (annuncio) {
+    return d1LeggiAnnuncio(env, annuncio.tipo, annuncio.id);
+  }
+  const segretoId = segretoDaPath(path);
+  if (segretoId) {
+    return d1LeggiSegreto(env, segretoId);
+  }
+
   const token = await tokenFirestore(env);
   const risposta = await fetch(`${FIRESTORE_BASE}/${path}`, {
     headers: { authorization: `Bearer ${token}` },
@@ -1809,10 +2021,11 @@ async function fsLeggiDocumento(env, path) {
   return fromFields(documento.fields || {});
 }
 
-// Legge tutti i documenti di una collezione a pagine, usando un cursore sul
-// nome del documento: niente offset, quindi Firestore non rilegge le pagine
-// gia viste ad ogni pagina.
 async function fsQueryTutti(env, collectionId, filtri = [], dimensioneBlocco = 1000) {
+  if (D1_TIPI_ANNUNCI.includes(collectionId)) {
+    return annunciDaD1ConFiltriAsync(env, collectionId, filtri, 100000);
+  }
+
   const tutti = [];
   let ultimo = "";
 
@@ -1875,33 +2088,90 @@ async function fsQueryTutti(env, collectionId, filtri = [], dimensioneBlocco = 1
   return tutti;
 }
 
+async function fsLeggiDocumenti(env, paths, campi = null) {
+  const mappa = new Map();
+  if (!paths.length) return mappa;
+
+  const pathsFirestore = [];
+  for (const path of paths) {
+    const annuncio = tipoAnnuncioDaPath(path);
+    if (annuncio) {
+      const dati = await d1LeggiAnnuncio(env, annuncio.tipo, annuncio.id);
+      if (dati) {
+        let valore = dati;
+        if (Array.isArray(campi)) {
+          valore = {};
+          for (const campo of campi) valore[campo] = dati[campo];
+        }
+        mappa.set(path, valore);
+      }
+      continue;
+    }
+    const segretoId = segretoDaPath(path);
+    if (segretoId) {
+      const dati = await d1LeggiSegreto(env, segretoId);
+      if (dati) mappa.set(path, dati);
+      continue;
+    }
+    pathsFirestore.push(path);
+  }
+
+  if (pathsFirestore.length === 0) return mappa;
+
+  const token = await tokenFirestore(env);
+  const corpo = {
+    documents: pathsFirestore.map((path) => nomeDocumento(env, path)),
+  };
+  if (campi) corpo.mask = { fieldPaths: campi };
+
+  const risposta = await fetch(`${FIRESTORE_BASE}:batchGet`, {
+    method: "POST",
+    headers: {
+      authorization: `Bearer ${token}`,
+      "content-type": "application/json",
+    },
+    body: JSON.stringify(corpo),
+  });
+
+  if (!risposta.ok) {
+    const testo = await risposta.text();
+    throw new Error(
+      `Firestore batchGet non riuscito (${risposta.status}): ${testo.slice(0, 200)}`
+    );
+  }
+
+  const righe = await risposta.json();
+  for (const riga of Array.isArray(righe) ? righe : []) {
+    if (!riga?.found?.name) continue;
+    const path = riga.found.name.split("/documents/")[1];
+    mappa.set(path, fromFields(riga.found.fields || {}));
+  }
+  return mappa;
+}
+
 // ---------------------------------------------------------------------------
-// Cache degli annunci a blocchi (aggiornamento incrementale)
+// Cache degli annunci a blocchi in Cloudflare KV (aggiornamento incrementale)
 // ---------------------------------------------------------------------------
-// La cache vive in Firestore, in collezioni private non leggibili dal sito:
-//   cacheAnnunciV2/meta              revisione, generazioni, numero blocchi
-//   cacheAnnunciV2/b_<tipo>_<g>_<i>  un blocco di annunci (testi JSON)
-//   cacheAnnunciV2Mod/r<rev>         modifiche di una revisione (delta)
-// Ogni blocco contiene tre testi JSON con le voci compatte:
-//   dati     uso interno del Worker (Excel, pulizia, chat)
-//   pubblico annunci attivi per i visitatori (senza campi privati)
-//   privato  annunci per gli utenti registrati (con ownerId)
-// Una modifica riscrive un solo blocco e aggiunge il delta: il browser riceve
-// solo le voci cambiate. Le risposte complete sono anche nella Cache API.
-const CACHE_ANNUNCI_SCHEMA = 2;
-const CACHE_ANNUNCI_META_ID = "meta";
-const CACHE_ANNUNCI_RETENTION = 400; // revisioni di modifiche tenute per i delta
-const CACHE_ANNUNCI_MAX_DELTA = 200; // oltre questo numero si rimanda tutto
-const CACHE_ANNUNCI_CAPACITA_BLOCCO = 300; // voci per blocco prima di ribilanciare
+// Gli annunci vivono in Cloudflare D1 (tabella annunci). La cache della
+// revisione vive in Cloudflare KV (binding ANNUNCI_KV):
+//   annunci:meta               revisione, generazioni, numero blocchi
+//   annunci:b:<tipo>:<gen>:<i> un blocco di annunci (dati, pubblico, privato)
+//   annunci:mod:<rev>          modifiche di una revisione (delta)
+// Una modifica riscrive solo i blocchi toccati e aggiunge il delta: il browser
+// riceve solo le voci cambiate. Le risposte complete restano nella Cache API.
+const CACHE_ANNUNCI_SCHEMA = 3;
+const CACHE_ANNUNCI_RETENTION = 400;
+const CACHE_ANNUNCI_MAX_DELTA = 200;
+const CACHE_ANNUNCI_CAPACITA_BLOCCO = 300;
 const CACHE_ANNUNCI_BLOCCHI_MAX = 64;
 const CACHE_ANNUNCI_BLOCCHI_INIZIALI = {
   [COLLEZIONE_PROPERTIES]: 8,
   [COLLEZIONE_ROOMMATES]: 16,
 };
 const CACHE_ANNUNCI_TIPI = [COLLEZIONE_PROPERTIES, COLLEZIONE_ROOMMATES];
+const KV_META_KEY = "annunci:meta";
+const KV_MOD_PREFIX = "annunci:mod:";
 
-// Voci compatte di un annuncio (array JSON). Le prime 30 sono uguali per
-// pubblico e privato; l'ultima e ownerId (null nella versione pubblica).
 const VOCI_ANNUNCIO = [
   "id",
   "title",
@@ -1935,7 +2205,6 @@ const VOCI_ANNUNCIO = [
   "fotoN",
   "ownerId",
 ];
-// Campi in piu usati solo dal Worker (Excel, pulizia, chat).
 const VOCI_INTERNE = [
   ...VOCI_ANNUNCIO,
   "updatedAt",
@@ -1950,13 +2219,6 @@ const VOCI_INTERNE = [
   "excelKey",
   "excelRowHash",
 ];
-
-function cacheCollezione(env) {
-  return String(env?.ANNUNCI_CACHE_COLL || "cacheAnnunciV2").replace(
-    /[^A-Za-z0-9_-]/g,
-    ""
-  );
-}
 
 function nuovaGenerazioneCache() {
   return `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
@@ -2040,157 +2302,72 @@ function indiceBlocco(chiave, blocchi) {
   return (hash >>> 0) % Math.max(1, blocchi);
 }
 
-function percorsoBlocco(coll, tipo, generazione, indice) {
-  return `${coll}/b_${tipo}_${generazione}_${indice}`;
-}
-
-function percorsoModifiche(coll, revisione) {
-  return `${coll}Mod/r${String(revisione).padStart(10, "0")}`;
-}
-
 function numeroBlocchiIniziali(tipo, quanti) {
   const base = CACHE_ANNUNCI_BLOCCHI_INIZIALI[tipo] || 8;
   const necessari = Math.ceil((quanti || 0) / CACHE_ANNUNCI_CAPACITA_BLOCCO);
   return Math.min(CACHE_ANNUNCI_BLOCCHI_MAX, Math.max(base, necessari));
 }
 
-async function fsLeggiDocumentoConMeta(env, path) {
-  const token = await tokenFirestore(env);
-  const risposta = await fetch(`${FIRESTORE_BASE}/${path}`, {
-    headers: { authorization: `Bearer ${token}` },
-  });
-
-  if (risposta.status === 404) return null;
-  if (!risposta.ok) {
-    const testo = await risposta.text();
-    throw new Error(
-      `Firestore lettura non riuscita (${risposta.status}): ${testo.slice(0, 200)}`
-    );
+function kvAnnunci(env) {
+  if (!env?.ANNUNCI_KV) {
+    throw new Error("Cache annunci KV non configurata.");
   }
-
-  const documento = await risposta.json();
-  return {
-    dati: fromFields(documento.fields || {}),
-    updateTime: documento.updateTime || "",
-  };
+  return env.ANNUNCI_KV;
 }
 
-// Legge piu documenti con una sola richiesta HTTP (Firestore batchGet).
-async function fsLeggiDocumenti(env, paths, campi = null) {
-  const mappa = new Map();
-  if (!paths.length) return mappa;
-
-  const token = await tokenFirestore(env);
-  const corpo = { documents: paths.map((path) => nomeDocumento(env, path)) };
-  if (campi) corpo.mask = { fieldPaths: campi };
-
-  const risposta = await fetch(`${FIRESTORE_BASE}:batchGet`, {
-    method: "POST",
-    headers: {
-      authorization: `Bearer ${token}`,
-      "content-type": "application/json",
-    },
-    body: JSON.stringify(corpo),
-  });
-
-  if (!risposta.ok) {
-    const testo = await risposta.text();
-    throw new Error(
-      `Firestore batchGet non riuscito (${risposta.status}): ${testo.slice(0, 200)}`
-    );
-  }
-
-  const righe = await risposta.json();
-  for (const riga of Array.isArray(righe) ? righe : []) {
-    if (!riga?.found?.name) continue;
-    const path = riga.found.name.split("/documents/")[1];
-    mappa.set(path, fromFields(riga.found.fields || {}));
-  }
-  return mappa;
+function chiaveBlocco(tipo, generazione, indice) {
+  return `annunci:b:${tipo}:${generazione}:${indice}`;
 }
 
-async function fsLeggiModificheCacheDopo(env, coll, dopoRevisione, limite) {
-  const token = await tokenFirestore(env);
-  const structuredQuery = {
-    from: [{ collectionId: `${coll}Mod` }],
-    where: {
-      fieldFilter: {
-        field: { fieldPath: "rev" },
-        op: "GREATER_THAN",
-        value: toValue(dopoRevisione),
-      },
-    },
-    orderBy: [{ field: { fieldPath: "rev" }, direction: "ASCENDING" }],
-    limit: limite,
-  };
+function chiaveModifiche(revisione) {
+  return `${KV_MOD_PREFIX}${String(revisione).padStart(10, "0")}`;
+}
 
-  const risposta = await fetch(`${FIRESTORE_BASE}:runQuery`, {
-    method: "POST",
-    headers: {
-      authorization: `Bearer ${token}`,
-      "content-type": "application/json",
-    },
-    body: JSON.stringify({ structuredQuery }),
-  });
-
-  if (!risposta.ok) {
-    const testo = await risposta.text();
-    throw new Error(
-      `Firestore modifiche non lette (${risposta.status}): ${testo.slice(0, 200)}`
-    );
+async function kvLeggiJson(env, chiave) {
+  const testo = await kvAnnunci(env).get(chiave);
+  if (!testo) return null;
+  try {
+    return JSON.parse(testo);
+  } catch {
+    return null;
   }
+}
 
-  const righe = await risposta.json();
-  return (Array.isArray(righe) ? righe : [])
-    .filter((riga) => riga.document)
-    .map((riga) => ({
-      id: riga.document.name.split("/").pop(),
-      ...fromFields(riga.document.fields || {}),
-    }));
+async function kvScriviJson(env, chiave, valore) {
+  await kvAnnunci(env).put(chiave, JSON.stringify(valore));
 }
 
 async function leggiMetaCacheAnnunci(env) {
-  const coll = cacheCollezione(env);
-  const documento = await fsLeggiDocumentoConMeta(
-    env,
-    `${coll}/${CACHE_ANNUNCI_META_ID}`
-  );
-  if (!documento) return null;
-  const dati = documento.dati || {};
+  const meta = await kvLeggiJson(env, KV_META_KEY);
+  if (!meta) return null;
   if (
-    dati.schema !== CACHE_ANNUNCI_SCHEMA ||
-    !dati.gen ||
-    !dati.blocchi ||
-    !Number.isFinite(Number(dati.revisione))
+    meta.schema !== CACHE_ANNUNCI_SCHEMA ||
+    !meta.gen ||
+    !meta.blocchi ||
+    !Number.isFinite(Number(meta.revisione))
   ) {
     return null;
   }
-  return {
-    ...dati,
-    _updateTime: documento.updateTime,
-    _coll: coll,
-  };
+  return meta;
 }
 
-// Restituisce la risposta completa in testo JSON, leggendo i blocchi con una
-// sola richiesta Firestore (batchGet). Non decodifica gli annunci: unisce i
-// testi dei blocchi.
 async function componiRispostaCompletaCache(env, meta, tipi, pubblico) {
   const campo = pubblico ? "pubblico" : "privato";
-  const coll = meta._coll || cacheCollezione(env);
   const parti = [];
 
   for (const tipo of tipi) {
     const generazione = meta.gen?.[tipo];
     const quanti = Number(meta.blocchi?.[tipo]) || 0;
-    const paths = [];
+    const chiavi = [];
     for (let indice = 0; indice < quanti; indice += 1) {
-      paths.push(percorsoBlocco(coll, tipo, generazione, indice));
+      chiavi.push(chiaveBlocco(tipo, generazione, indice));
     }
-    const documenti = await fsLeggiDocumenti(env, paths, [campo]);
+    const blocchi = await Promise.all(
+      chiavi.map((chiave) => kvLeggiJson(env, chiave))
+    );
     const pezzi = [];
-    for (const path of paths) {
-      const testo = documenti.get(path)?.[campo];
+    for (const blocco of blocchi) {
+      const testo = blocco?.[campo];
       if (typeof testo !== "string" || testo.length <= 2) continue;
       pezzi.push(testo.slice(1, -1));
     }
@@ -2204,8 +2381,6 @@ async function componiRispostaCompletaCache(env, meta, tipi, pubblico) {
   )},"ospite":${pubblico ? "true" : "false"},${parti.join(",")}}`;
 }
 
-// Risposta con le sole modifiche successive a revClient. Restituisce null se
-// il client e troppo indietro o se le modifiche sono troppe (serve il completo).
 async function componiRispostaModificheCache(
   env,
   meta,
@@ -2218,14 +2393,27 @@ async function componiRispostaModificheCache(
   const minima = Math.max(baseRev, revisione - CACHE_ANNUNCI_RETENTION);
   if (revClient > revisione || revClient < minima) return null;
 
-  const coll = meta._coll || cacheCollezione(env);
-  const documenti = await fsLeggiModificheCacheDopo(
-    env,
-    coll,
-    revClient,
-    CACHE_ANNUNCI_MAX_DELTA + 1
+  const chiavi = [];
+  let cursor;
+  do {
+    const risultato = await kvAnnunci(env).list({
+      prefix: KV_MOD_PREFIX,
+      cursor,
+    });
+    chiavi.push(...(risultato.keys || []).map((chiave) => chiave.name));
+    cursor = risultato.list_complete ? undefined : risultato.cursor;
+  } while (cursor);
+
+  const numeri = chiavi
+    .map((chiave) => Number(chiave.slice(KV_MOD_PREFIX.length)))
+    .filter((numero) => Number.isFinite(numero) && numero > revClient && numero <= revisione)
+    .sort((a, b) => a - b);
+  if (numeri.length > CACHE_ANNUNCI_MAX_DELTA) return null;
+
+  const documenti = await Promise.all(
+    numeri.map((numero) => kvLeggiJson(env, chiaveModifiche(numero)))
   );
-  if (documenti.length > CACHE_ANNUNCI_MAX_DELTA) return null;
+  if (documenti.some((documento) => !documento)) return null;
 
   const modifiche = [];
   for (const documento of documenti) {
@@ -2267,40 +2455,9 @@ async function componiRispostaModificheCache(
   });
 }
 
-function scriveBlocco(env, coll, tipo, generazione, indice, testi) {
-  return {
-    update: {
-      name: nomeDocumento(
-        env,
-        percorsoBlocco(coll, tipo, generazione, indice)
-      ),
-      fields: toFields(testi),
-    },
-  };
-}
-
-function errorePrecondizione(errore) {
-  return /FAILED_PRECONDITION|ABORTED|\b409\b/.test(
-    String(errore?.message || "")
-  );
-}
-
-// Ricostruisce tutta la cache dagli annunci in Firestore. Usata al primo
-// avvio, dopo import massivi o come riparazione.
 async function ricostruisciCacheAnnunciDaFirestore(env, motivo = "ricostruzione") {
-  const coll = cacheCollezione(env);
-
-  for (let tentativo = 0; tentativo < 4; tentativo += 1) {
-    const documentoMeta = await fsLeggiDocumentoConMeta(
-      env,
-      `${coll}/${CACHE_ANNUNCI_META_ID}`
-    );
-    const precedente =
-      documentoMeta?.dati?.schema === CACHE_ANNUNCI_SCHEMA &&
-      documentoMeta.dati.gen &&
-      documentoMeta.dati.blocchi
-        ? { ...documentoMeta.dati, updateTime: documentoMeta.updateTime }
-        : null;
+  for (let tentativo = 0; tentativo < 3; tentativo += 1) {
+    const precedente = await leggiMetaCacheAnnunci(env);
 
     const [properties, roommateAds] = await Promise.all([
       fsQueryTutti(env, COLLEZIONE_PROPERTIES),
@@ -2315,7 +2472,6 @@ async function ricostruisciCacheAnnunciDaFirestore(env, motivo = "ricostruzione"
     const gen = {};
     const blocchi = {};
     const conteggi = {};
-    const writes = [];
 
     for (const tipo of CACHE_ANNUNCI_TIPI) {
       const annunci = elenchi[tipo];
@@ -2327,85 +2483,38 @@ async function ricostruisciCacheAnnunciDaFirestore(env, motivo = "ricostruzione"
       const gruppi = Array.from({ length: numero }, () => []);
       for (const doc of annunci) {
         const voce = voceInternaAdArray(creaVoceInterna(doc));
-        const indice = indiceBlocco(doc.id, numero);
-        gruppi[indice].push(voce);
+        gruppi[indiceBlocco(doc.id, numero)].push(voce);
       }
-      for (let indice = 0; indice < numero; indice += 1) {
-        writes.push(
-          scriveBlocco(
+      await Promise.all(
+        gruppi.map((gruppo, indice) =>
+          kvScriviJson(
             env,
-            coll,
-            tipo,
-            gen[tipo],
-            indice,
-            testiBlocco(gruppi[indice])
+            chiaveBlocco(tipo, gen[tipo], indice),
+            testiBlocco(gruppo)
           )
-        );
-      }
-
-      if (precedente) {
-        const vecchi = Number(precedente.blocchi?.[tipo]) || 0;
-        for (let indice = 0; indice < vecchi; indice += 1) {
-          writes.push({
-            delete: nomeDocumento(
-              env,
-              percorsoBlocco(coll, tipo, precedente.gen?.[tipo], indice)
-            ),
-          });
-        }
-      }
+        )
+      );
     }
 
     const nuovaMeta = {
       schema: CACHE_ANNUNCI_SCHEMA,
       revisione,
       baseRev: revisione,
-      aggiornatoAt: new Date(),
+      aggiornatoAt: new Date().toISOString(),
       gen,
       blocchi,
       conteggi,
     };
-    writes.push({
-      update: {
-        name: nomeDocumento(env, `${coll}/${CACHE_ANNUNCI_META_ID}`),
-        fields: toFields(nuovaMeta),
-      },
-      currentDocument: documentoMeta
-        ? { updateTime: documentoMeta.updateTime }
-        : { exists: false },
-    });
-
-    try {
-      await fsCommit(env, writes);
-    } catch (errore) {
-      if (errorePrecondizione(errore)) continue;
-      throw errore;
-    }
-
-    // Vecchia cache KV non piu usata: libera lo spazio (facoltativo).
-    if (env?.ANNUNCI_KV && typeof env.ANNUNCI_KV.delete === "function") {
-      try {
-        await Promise.all([
-          env.ANNUNCI_KV.delete("annunci:meta"),
-          env.ANNUNCI_KV.delete("annunci:dati"),
-        ]);
-      } catch {
-        // niente
-      }
-    }
+    await kvScriviJson(env, KV_META_KEY, nuovaMeta);
 
     console.log(
-      `Cache annunci ricostruita (${motivo}): rev ${revisione}, ` +
+      `Cache annunci ricostruita in KV (${motivo}): rev ${revisione}, ` +
         `${conteggi[COLLEZIONE_PROPERTIES]} case, ${conteggi[COLLEZIONE_ROOMMATES]} coinquilini.`
     );
-    return {
-      ...nuovaMeta,
-      aggiornatoAt: nuovaMeta.aggiornatoAt.toISOString(),
-      _coll: coll,
-    };
+    return nuovaMeta;
   }
 
-  throw new Error("Cache annunci non ricostruita: troppe scritture in contemporanea.");
+  throw new Error("Cache annunci non ricostruita: troppi tentativi.");
 }
 
 async function assicuraCacheAnnunci(env, motivo = "lettura") {
@@ -2414,10 +2523,8 @@ async function assicuraCacheAnnunci(env, motivo = "lettura") {
   return ricostruisciCacheAnnunciDaFirestore(env, motivo);
 }
 
-// Ingrandisce i blocchi di un tipo quando superano la capacita: i client
-// rifaranno il caricamento completo (baseRev cambia).
 async function ribilanciaBlocchiCache(env, tipo) {
-  for (let tentativo = 0; tentativo < 4; tentativo += 1) {
+  for (let tentativo = 0; tentativo < 3; tentativo += 1) {
     const meta = await assicuraCacheAnnunci(env, "ribilanciamento");
     const vecchiBlocchi = Number(meta.blocchi?.[tipo]) || 0;
     if (vecchiBlocchi >= CACHE_ANNUNCI_BLOCCHI_MAX) return meta;
@@ -2429,19 +2536,19 @@ async function ribilanciaBlocchiCache(env, tipo) {
     }
 
     const nuoviBlocchi = Math.min(CACHE_ANNUNCI_BLOCCHI_MAX, vecchiBlocchi * 2);
-    const coll = meta._coll || cacheCollezione(env);
     const generazione = meta.gen?.[tipo];
-    const paths = [];
+    const chiavi = [];
     for (let indice = 0; indice < vecchiBlocchi; indice += 1) {
-      paths.push(percorsoBlocco(coll, tipo, generazione, indice));
+      chiavi.push(chiaveBlocco(tipo, generazione, indice));
     }
-    const documenti = await fsLeggiDocumenti(env, paths, ["dati"]);
+    const blocchi = await Promise.all(
+      chiavi.map((chiave) => kvLeggiJson(env, chiave))
+    );
     const voci = [];
-    for (const path of paths) {
-      const testo = documenti.get(path)?.dati;
-      if (typeof testo !== "string") continue;
+    for (const blocco of blocchi) {
+      if (typeof blocco?.dati !== "string") continue;
       try {
-        const righe = JSON.parse(testo);
+        const righe = JSON.parse(blocco.dati);
         if (Array.isArray(righe)) voci.push(...righe);
       } catch {
         // blocco illeggibile: si ignora
@@ -2454,61 +2561,32 @@ async function ribilanciaBlocchiCache(env, tipo) {
     }
 
     const nuovaGenerazione = nuovaGenerazioneCache();
-    const writes = [];
-    for (let indice = 0; indice < nuoviBlocchi; indice += 1) {
-      writes.push(
-        scriveBlocco(
+    await Promise.all(
+      gruppi.map((gruppo, indice) =>
+        kvScriviJson(
           env,
-          coll,
-          tipo,
-          nuovaGenerazione,
-          indice,
-          testiBlocco(gruppi[indice])
+          chiaveBlocco(tipo, nuovaGenerazione, indice),
+          testiBlocco(gruppo)
         )
-      );
-    }
-    for (let indice = 0; indice < vecchiBlocchi; indice += 1) {
-      writes.push({
-        delete: nomeDocumento(
-          env,
-          percorsoBlocco(coll, tipo, generazione, indice)
-        ),
-      });
-    }
+      )
+    );
 
     const revisione = Number(meta.revisione) + 1;
     const nuovaMeta = {
       schema: CACHE_ANNUNCI_SCHEMA,
       revisione,
       baseRev: revisione,
-      aggiornatoAt: new Date(),
+      aggiornatoAt: new Date().toISOString(),
       gen: { ...meta.gen, [tipo]: nuovaGenerazione },
       blocchi: { ...meta.blocchi, [tipo]: nuoviBlocchi },
       conteggi: { ...meta.conteggi, [tipo]: voci.length },
     };
-    writes.push({
-      update: {
-        name: nomeDocumento(env, `${coll}/${CACHE_ANNUNCI_META_ID}`),
-        fields: toFields(nuovaMeta),
-      },
-      currentDocument: { updateTime: meta._updateTime },
-    });
-
-    try {
-      await fsCommit(env, writes);
-    } catch (errore) {
-      if (errorePrecondizione(errore)) continue;
-      throw errore;
-    }
+    await kvScriviJson(env, KV_META_KEY, nuovaMeta);
 
     console.log(
       `Cache annunci: ${tipo} passa a ${nuoviBlocchi} blocchi (rev ${revisione}).`
     );
-    return {
-      ...nuovaMeta,
-      aggiornatoAt: nuovaMeta.aggiornatoAt.toISOString(),
-      _coll: coll,
-    };
+    return nuovaMeta;
   }
   return leggiMetaCacheAnnunci(env);
 }
@@ -2532,8 +2610,6 @@ function normalizzaModificheCache(modifiche) {
   return [...perChiave.values()];
 }
 
-// Registra una o poche modifiche: rilegge solo i documenti interessati, riscrive
-// solo i blocchi toccati e salva il delta della revisione.
 async function registraModificheCacheAnnunci(
   env,
   modificheGrezze,
@@ -2542,20 +2618,17 @@ async function registraModificheCacheAnnunci(
   const modifiche = normalizzaModificheCache(modificheGrezze);
   if (modifiche.length === 0) return leggiMetaCacheAnnunci(env);
 
-  // Le modifiche senza dati (o "auto") leggono i singoli annunci da Firestore
-  // con una sola richiesta batchGet.
   const daLeggere = modifiche.filter(
     (modifica) =>
       modifica.azione === "auto" ||
       (modifica.azione === "set" && !modifica.dati)
   );
   if (daLeggere.length > 0) {
-    const paths = daLeggere.map(
-      (modifica) => `${modifica.tipo}/${modifica.id}`
-    );
-    const documenti = await fsLeggiDocumenti(env, paths);
     for (const modifica of daLeggere) {
-      const documento = documenti.get(`${modifica.tipo}/${modifica.id}`);
+      const documento = await fsLeggiDocumento(
+        env,
+        `${modifica.tipo}/${modifica.id}`
+      );
       if (documento) {
         modifica.azione = "set";
         modifica.dati = { ...documento, id: modifica.id };
@@ -2571,311 +2644,125 @@ async function registraModificheCacheAnnunci(
       modifica.voce = voceInternaAdArray(
         creaVoceInterna({ ...modifica.dati, id: modifica.id })
       );
-    } else if (modifica.azione !== "delete") {
+    } else {
       modifica.azione = "delete";
     }
   }
 
-  for (let tentativo = 0; tentativo < 5; tentativo += 1) {
-    const meta = await assicuraCacheAnnunci(env, motivo);
-    const coll = meta._coll || cacheCollezione(env);
-    const revisione = Number(meta.revisione) + 1;
+  const meta = await assicuraCacheAnnunci(env, motivo);
+  const revisione = Number(meta.revisione) + 1;
 
-    const blocchiTipo = {};
-    for (const tipo of CACHE_ANNUNCI_TIPI) {
-      const quanti = Math.max(1, Number(meta.blocchi?.[tipo]) || 1);
-      const indici = new Set();
-      for (const modifica of modifiche) {
-        if (modifica.tipo === tipo) {
-          indici.add(indiceBlocco(modifica.id, quanti));
-        }
-      }
-      blocchiTipo[tipo] = indici;
-    }
-
-    const paths = [];
-    for (const tipo of CACHE_ANNUNCI_TIPI) {
-      for (const indice of blocchiTipo[tipo]) {
-        paths.push(percorsoBlocco(coll, tipo, meta.gen[tipo], indice));
+  const blocchiTipo = {};
+  for (const tipo of CACHE_ANNUNCI_TIPI) {
+    const quanti = Math.max(1, Number(meta.blocchi?.[tipo]) || 1);
+    const indici = new Set();
+    for (const modifica of modifiche) {
+      if (modifica.tipo === tipo) {
+        indici.add(indiceBlocco(modifica.id, quanti));
       }
     }
-    const documenti = await fsLeggiDocumenti(env, paths, ["dati"]);
-
-    const aggiornamentiBlocchi = [];
-    const conteggi = {
-      [COLLEZIONE_PROPERTIES]:
-        Number(meta.conteggi?.[COLLEZIONE_PROPERTIES]) || 0,
-      [COLLEZIONE_ROOMMATES]:
-        Number(meta.conteggi?.[COLLEZIONE_ROOMMATES]) || 0,
-    };
-
-    for (const tipo of CACHE_ANNUNCI_TIPI) {
-      const quanti = Math.max(1, Number(meta.blocchi?.[tipo]) || 1);
-      for (const indice of blocchiTipo[tipo]) {
-        const path = percorsoBlocco(coll, tipo, meta.gen[tipo], indice);
-        let voci = [];
-        const testo = documenti.get(path)?.dati;
-        if (typeof testo === "string") {
-          try {
-            const righe = JSON.parse(testo);
-            if (Array.isArray(righe)) voci = righe;
-          } catch {
-            voci = [];
-          }
-        }
-        const mappa = new Map(
-          voci.map((voce) => [String(voce?.[0] || ""), voce])
-        );
-        for (const modifica of modifiche) {
-          if (modifica.tipo !== tipo) continue;
-          if (indiceBlocco(modifica.id, quanti) !== indice) continue;
-          if (modifica.azione === "set" && modifica.voce) {
-            mappa.set(modifica.id, modifica.voce);
-          } else {
-            mappa.delete(modifica.id);
-          }
-        }
-        const nuoveVoci = [...mappa.values()];
-        conteggi[tipo] += nuoveVoci.length - voci.length;
-        aggiornamentiBlocchi.push({
-          path,
-          testi: testiBlocco(nuoveVoci),
-        });
-      }
-    }
-
-    const writes = [];
-    for (const blocco of aggiornamentiBlocchi) {
-      writes.push({
-        update: {
-          name: nomeDocumento(env, blocco.path),
-          fields: toFields(blocco.testi),
-        },
-      });
-    }
-
-    // Documento delle modifiche di questa revisione (per i delta dei browser).
-    writes.push({
-      update: {
-        name: nomeDocumento(env, percorsoModifiche(coll, revisione)),
-        fields: toFields({
-          rev: revisione,
-          modifiche: modifiche.map((modifica) => ({
-            tipo: modifica.tipo,
-            id: modifica.id,
-            azione: modifica.azione,
-            voce:
-              modifica.azione === "set" ? JSON.stringify(modifica.voce) : "",
-          })),
-        }),
-      },
-    });
-
-    const baseRev = Number(meta.baseRev) || Number(meta.revisione) || 1;
-    const nuovaMeta = {
-      schema: CACHE_ANNUNCI_SCHEMA,
-      revisione,
-      baseRev,
-      aggiornatoAt: new Date(),
-      gen: { ...meta.gen },
-      blocchi: { ...meta.blocchi },
-      conteggi,
-    };
-    writes.push({
-      update: {
-        name: nomeDocumento(env, `${coll}/${CACHE_ANNUNCI_META_ID}`),
-        fields: toFields(nuovaMeta),
-      },
-      currentDocument: { updateTime: meta._updateTime },
-    });
-
-    // Elimina il delta troppo vecchio per essere tenuto.
-    const daEliminare = revisione - CACHE_ANNUNCI_RETENTION;
-    if (daEliminare > baseRev) {
-      writes.push({
-        delete: nomeDocumento(env, percorsoModifiche(coll, daEliminare)),
-      });
-    }
-
-    try {
-      await fsCommit(env, writes);
-    } catch (errore) {
-      if (errorePrecondizione(errore)) continue;
-      throw errore;
-    }
-
-    for (const tipo of CACHE_ANNUNCI_TIPI) {
-      const quanti = Number(meta.blocchi?.[tipo]) || 0;
-      if (
-        quanti > 0 &&
-        quanti < CACHE_ANNUNCI_BLOCCHI_MAX &&
-        conteggi[tipo] > quanti * CACHE_ANNUNCI_CAPACITA_BLOCCO
-      ) {
-        try {
-          await ribilanciaBlocchiCache(env, tipo);
-        } catch (errore) {
-          console.warn(
-            "Ribilanciamento cache annunci non riuscito:",
-            errore.message
-          );
-        }
-      }
-    }
-
-    return {
-      ...nuovaMeta,
-      aggiornatoAt: nuovaMeta.aggiornatoAt.toISOString(),
-      _coll: coll,
-    };
+    blocchiTipo[tipo] = indici;
   }
 
-  return ricostruisciCacheAnnunciDaFirestore(env, motivo);
+  const conteggi = {
+    [COLLEZIONE_PROPERTIES]:
+      Number(meta.conteggi?.[COLLEZIONE_PROPERTIES]) || 0,
+    [COLLEZIONE_ROOMMATES]:
+      Number(meta.conteggi?.[COLLEZIONE_ROOMMATES]) || 0,
+  };
+
+  for (const tipo of CACHE_ANNUNCI_TIPI) {
+    const quanti = Math.max(1, Number(meta.blocchi?.[tipo]) || 1);
+    for (const indice of blocchiTipo[tipo]) {
+      const chiave = chiaveBlocco(tipo, meta.gen[tipo], indice);
+      const blocco = await kvLeggiJson(env, chiave);
+      let voci = [];
+      if (typeof blocco?.dati === "string") {
+        try {
+          const righe = JSON.parse(blocco.dati);
+          if (Array.isArray(righe)) voci = righe;
+        } catch {
+          voci = [];
+        }
+      }
+      const mappa = new Map(
+        voci.map((voce) => [String(voce?.[0] || ""), voce])
+      );
+      for (const modifica of modifiche) {
+        if (modifica.tipo !== tipo) continue;
+        if (indiceBlocco(modifica.id, quanti) !== indice) continue;
+        if (modifica.azione === "set" && modifica.voce) {
+          mappa.set(modifica.id, modifica.voce);
+        } else {
+          mappa.delete(modifica.id);
+        }
+      }
+      const nuoveVoci = [...mappa.values()];
+      conteggi[tipo] += nuoveVoci.length - voci.length;
+      await kvScriviJson(env, chiave, testiBlocco(nuoveVoci));
+    }
+  }
+
+  await kvScriviJson(env, chiaveModifiche(revisione), {
+    rev: revisione,
+    modifiche: modifiche.map((modifica) => ({
+      tipo: modifica.tipo,
+      id: modifica.id,
+      azione: modifica.azione,
+      voce: modifica.azione === "set" ? JSON.stringify(modifica.voce) : "",
+    })),
+  });
+
+  const baseRev = Number(meta.baseRev) || Number(meta.revisione) || 1;
+  const nuovaMeta = {
+    schema: CACHE_ANNUNCI_SCHEMA,
+    revisione,
+    baseRev,
+    aggiornatoAt: new Date().toISOString(),
+    gen: { ...meta.gen },
+    blocchi: { ...meta.blocchi },
+    conteggi,
+  };
+  await kvScriviJson(env, KV_META_KEY, nuovaMeta);
+
+  const daEliminare = revisione - CACHE_ANNUNCI_RETENTION;
+  if (daEliminare > baseRev) {
+    try {
+      await kvAnnunci(env).delete(chiaveModifiche(daEliminare));
+    } catch {
+      // niente
+    }
+  }
+
+  for (const tipo of CACHE_ANNUNCI_TIPI) {
+    const quanti = Number(meta.blocchi?.[tipo]) || 0;
+    if (
+      quanti > 0 &&
+      quanti < CACHE_ANNUNCI_BLOCCHI_MAX &&
+      conteggi[tipo] > quanti * CACHE_ANNUNCI_CAPACITA_BLOCCO
+    ) {
+      try {
+        await ribilanciaBlocchiCache(env, tipo);
+      } catch (errore) {
+        console.warn(
+          "Ribilanciamento cache annunci non riuscito:",
+          errore.message
+        );
+      }
+    }
+  }
+
+  return nuovaMeta;
 }
 
-// Applica in blocco molte modifiche (import Excel, pulizia memoria, scaduti):
-// riscrive una sola volta i blocchi e sposta baseRev, cosi i browser rifanno
-// un unico caricamento completo.
 async function applicaModificheCacheInBlocco(
   env,
   modificheGrezze,
   motivo = "blocco"
 ) {
-  const modifiche = normalizzaModificheCache(modificheGrezze);
-  if (modifiche.length === 0) return leggiMetaCacheAnnunci(env);
-
-  for (let tentativo = 0; tentativo < 4; tentativo += 1) {
-    const meta = await assicuraCacheAnnunci(env, motivo);
-    if (!meta) continue;
-    const coll = meta._coll || cacheCollezione(env);
-    const revisione = Number(meta.revisione) + 1;
-
-    const vociPerTipo = {};
-    for (const tipo of CACHE_ANNUNCI_TIPI) {
-      const generazione = meta.gen?.[tipo];
-      const quanti = Number(meta.blocchi?.[tipo]) || 0;
-      const paths = [];
-      for (let indice = 0; indice < quanti; indice += 1) {
-        paths.push(percorsoBlocco(coll, tipo, generazione, indice));
-      }
-      const documenti = await fsLeggiDocumenti(env, paths, ["dati"]);
-      const mappa = new Map();
-      for (const path of paths) {
-        const testo = documenti.get(path)?.dati;
-        if (typeof testo !== "string") continue;
-        try {
-          const righe = JSON.parse(testo);
-          if (Array.isArray(righe)) {
-            for (const voce of righe) {
-              mappa.set(String(voce?.[0] || ""), voce);
-            }
-          }
-        } catch {
-          // blocco illeggibile: si ignora
-        }
-      }
-      vociPerTipo[tipo] = mappa;
-    }
-
-    for (const modifica of modifiche) {
-      const mappa = vociPerTipo[modifica.tipo];
-      if (!mappa) continue;
-      if (modifica.azione === "delete") {
-        mappa.delete(modifica.id);
-      } else {
-        const dati = modifica.dati || {};
-        mappa.set(
-          modifica.id,
-          voceInternaAdArray(creaVoceInterna({ ...dati, id: modifica.id }))
-        );
-      }
-    }
-
-    const gen = {};
-    const blocchi = {};
-    const conteggi = {};
-    const writes = [];
-
-    for (const tipo of CACHE_ANNUNCI_TIPI) {
-      const voci = [...vociPerTipo[tipo].values()];
-      const numero = Math.min(
-        CACHE_ANNUNCI_BLOCCHI_MAX,
-        Math.max(
-          CACHE_ANNUNCI_BLOCCHI_INIZIALI[tipo] || 8,
-          Number(meta.blocchi?.[tipo]) || 0,
-          Math.ceil(voci.length / CACHE_ANNUNCI_CAPACITA_BLOCCO)
-        )
-      );
-      gen[tipo] = nuovaGenerazioneCache();
-      blocchi[tipo] = numero;
-      conteggi[tipo] = voci.length;
-
-      const gruppi = Array.from({ length: numero }, () => []);
-      for (const voce of voci) {
-        gruppi[indiceBlocco(String(voce?.[0] || ""), numero)].push(voce);
-      }
-      for (let indice = 0; indice < numero; indice += 1) {
-        writes.push(
-          scriveBlocco(
-            env,
-            coll,
-            tipo,
-            gen[tipo],
-            indice,
-            testiBlocco(gruppi[indice])
-          )
-        );
-      }
-
-      const vecchi = Number(meta.blocchi?.[tipo]) || 0;
-      for (let indice = 0; indice < vecchi; indice += 1) {
-        writes.push({
-          delete: nomeDocumento(
-            env,
-            percorsoBlocco(coll, tipo, meta.gen?.[tipo], indice)
-          ),
-        });
-      }
-    }
-
-    const nuovaMeta = {
-      schema: CACHE_ANNUNCI_SCHEMA,
-      revisione,
-      baseRev: revisione,
-      aggiornatoAt: new Date(),
-      gen,
-      blocchi,
-      conteggi,
-    };
-    writes.push({
-      update: {
-        name: nomeDocumento(env, `${coll}/${CACHE_ANNUNCI_META_ID}`),
-        fields: toFields(nuovaMeta),
-      },
-      currentDocument: { updateTime: meta._updateTime },
-    });
-
-    try {
-      await fsCommit(env, writes);
-    } catch (errore) {
-      if (errorePrecondizione(errore)) continue;
-      throw errore;
-    }
-
-    console.log(
-      `Cache annunci aggiornata in blocco (${motivo}): rev ${revisione}, ` +
-        `${conteggi[COLLEZIONE_PROPERTIES]} case, ${conteggi[COLLEZIONE_ROOMMATES]} coinquilini.`
-    );
-    return {
-      ...nuovaMeta,
-      aggiornatoAt: nuovaMeta.aggiornatoAt.toISOString(),
-      _coll: coll,
-    };
-  }
-
-  return ricostruisciCacheAnnunciDaFirestore(env, motivo);
+  return registraModificheCacheAnnunci(env, modificheGrezze, motivo);
 }
 
-// Lettura interna completa (Excel, scadenze, pulizia, chat).
 async function leggiAnnunciCache(env, _metaIniziale) {
   const meta = await assicuraCacheAnnunci(env, "lettura interna");
   const risultato = {
@@ -2884,22 +2771,22 @@ async function leggiAnnunciCache(env, _metaIniziale) {
     properties: [],
     roommateAds: [],
   };
-  const coll = meta._coll || cacheCollezione(env);
 
   for (const tipo of CACHE_ANNUNCI_TIPI) {
     const generazione = meta.gen?.[tipo];
     const quanti = Number(meta.blocchi?.[tipo]) || 0;
-    const paths = [];
+    const chiavi = [];
     for (let indice = 0; indice < quanti; indice += 1) {
-      paths.push(percorsoBlocco(coll, tipo, generazione, indice));
+      chiavi.push(chiaveBlocco(tipo, generazione, indice));
     }
-    const documenti = await fsLeggiDocumenti(env, paths, ["dati"]);
+    const blocchi = await Promise.all(
+      chiavi.map((chiave) => kvLeggiJson(env, chiave))
+    );
     const voci = [];
-    for (const path of paths) {
-      const testo = documenti.get(path)?.dati;
-      if (typeof testo !== "string") continue;
+    for (const blocco of blocchi) {
+      if (typeof blocco?.dati !== "string") continue;
       try {
-        const righe = JSON.parse(testo);
+        const righe = JSON.parse(blocco.dati);
         if (Array.isArray(righe)) {
           for (const array of righe) voci.push(voceInternaDaArray(array));
         }
@@ -2912,7 +2799,6 @@ async function leggiAnnunciCache(env, _metaIniziale) {
   return risultato;
 }
 
-// Compatibilita con il vecchio nome: rigenera tutta la cache.
 async function invalidaCacheAnnunci(env, motivo = "client") {
   const meta = await ricostruisciCacheAnnunciDaFirestore(env, motivo);
   return String(meta.revisione);
@@ -4699,14 +4585,17 @@ async function eseguiImportExcel(env, trigger) {
           updateMask: { fieldPaths: Object.keys(modifiche) },
         });
         esistenti.set(chiave, { ...esistente, ...modifiche });
-        modificheCache.push({
-          tipo,
-          id: esistente.id,
-          azione: "set",
-          dati: { ...esistente, ...modifiche, id: esistente.id },
-        });
-        if (semantiche) aggiornati += 1;
-        else invariati += 1;
+        if (semantiche) {
+          modificheCache.push({
+            tipo,
+            id: esistente.id,
+            azione: "set",
+            dati: { ...esistente, ...modifiche, id: esistente.id },
+          });
+          aggiornati += 1;
+        } else {
+          invariati += 1;
+        }
         continue;
       }
 
@@ -4813,24 +4702,7 @@ export default {
   async scheduled(event, env) {
     const cron = event?.cron || "";
     const prova = cron === "* * * * *";
-    let oraRoma = -1;
-    try {
-      oraRoma = Number(
-        new Intl.DateTimeFormat("it-IT", {
-          timeZone: "Europe/Rome",
-          hour: "2-digit",
-          hour12: false,
-        }).format(new Date())
-      );
-    } catch {
-      oraRoma = new Date().getUTCHours() + 1;
-    }
 
-    // Il cron gira due volte (ora solare e legale): esegue solo alle 7 ora italiana.
-    if (!prova && oraRoma !== 7) return;
-
-    // Prima la pulizia dei messaggi orfani (usa la cache senza invalidarla),
-    // poi l'import Excel che invalida la cache una sola volta se cambia qualcosa.
     try {
       await sincronizzaChatOrfani(env);
     } catch (errore) {
@@ -4877,7 +4749,12 @@ export default {
           "/api/estrai",
           "/api/estrai-ospite",
           "/api/chat/pubblica",
+          "/api/annunci/salva",
+          "/api/annunci/miei",
+          "/api/annunci/ospite",
+          "/api/annunci/elimina-ospite",
           "/api/annunci/elimina",
+          "/api/admin/annunci",
           "/api/chat/sincronizza-eliminato",
           "/api/excel/importa",
         ],
@@ -5325,6 +5202,262 @@ export default {
             ok: false,
             error: `Pubblicazione annuncio non riuscita: ${errore.message}`,
           },
+          502
+        );
+      }
+    }
+
+    // Annunci dell'utente collegato (lettura completa da D1).
+    if (url.pathname === "/api/annunci/miei" && request.method === "GET") {
+      const utente = await verificaUtente(request, env);
+      if (utente.errore) return utente.errore;
+      try {
+        const [properties, roommateAds] = await Promise.all([
+          d1TuttiAnnunci(env, COLLEZIONE_PROPERTIES),
+          d1TuttiAnnunci(env, COLLEZIONE_ROOMMATES),
+        ]);
+        const miei = (lista) => lista.filter((a) => a.ownerId === utente.uid);
+        return rispostaJson({
+          ok: true,
+          properties: miei(properties),
+          roommateAds: miei(roommateAds),
+        });
+      } catch (errore) {
+        return rispostaJson(
+          { ok: false, error: `Annunci non disponibili: ${errore.message}` },
+          502
+        );
+      }
+    }
+
+    // Tutti gli annunci per le pagine di amministrazione (solo admin).
+    if (url.pathname === "/api/admin/annunci" && request.method === "GET") {
+      const admin = await verificaAdmin(request, env);
+      if (admin.errore) return admin.errore;
+      try {
+        const [properties, roommateAds] = await Promise.all([
+          d1TuttiAnnunci(env, COLLEZIONE_PROPERTIES),
+          d1TuttiAnnunci(env, COLLEZIONE_ROOMMATES),
+        ]);
+        return rispostaJson({ ok: true, properties, roommateAds });
+      } catch (errore) {
+        return rispostaJson(
+          { ok: false, error: `Annunci non disponibili: ${errore.message}` },
+          502
+        );
+      }
+    }
+
+    // Crea o aggiorna un annuncio (proprietario o admin).
+    if (url.pathname === "/api/annunci/salva" && request.method === "POST") {
+      const utente = await verificaUtente(request, env);
+      if (utente.errore) return utente.errore;
+      const admin = utente.profilo?.role === "admin";
+
+      let body;
+      try {
+        body = await request.json();
+      } catch {
+        return rispostaJson({ ok: false, error: "Richiesta non valida." }, 400);
+      }
+
+      const tipo = String(body?.tipo || "").trim();
+      if (!D1_TIPI_ANNUNCI.includes(tipo)) {
+        return rispostaJson({ ok: false, error: "Tipo annuncio non valido." }, 400);
+      }
+      const idRichiesto = String(body?.id || "").trim();
+      if (idRichiesto && !/^[A-Za-z0-9_-]{1,128}$/.test(idRichiesto)) {
+        return rispostaJson({ ok: false, error: "Annuncio non valido." }, 400);
+      }
+      const datiIn = body?.dati && typeof body.dati === "object" ? body.dati : {};
+      const campiIn = body?.campi && typeof body.campi === "object" ? body.campi : null;
+
+      try {
+        const adesso = new Date().toISOString();
+        let id = idRichiesto;
+        let annuncio;
+
+        if (id) {
+          const esistente = await d1LeggiAnnuncio(env, tipo, id);
+          if (!esistente) {
+            return rispostaJson({ ok: false, error: "Annuncio non trovato." }, 404);
+          }
+          if (!admin && esistente.ownerId !== utente.uid) {
+            return rispostaJson(
+              { ok: false, error: "Non puoi modificare questo annuncio." },
+              403
+            );
+          }
+          const modifiche = { ...(campiIn || datiIn) };
+          if (!admin) delete modifiche.ownerId;
+          annuncio = {
+            ...esistente,
+            ...modifiche,
+            updatedAt: adesso,
+          };
+          delete annuncio.id;
+          await d1SalvaAnnuncio(env, tipo, id, annuncio);
+        } else {
+          id = idCasuale();
+          const campi = { ...datiIn };
+          if (!admin && body?.ownerId) delete campi.ownerId;
+          annuncio = {
+            ...campi,
+            ownerId: admin && body?.ownerId ? String(body.ownerId) : campi.ownerId || utente.uid,
+            publicId: campi.publicId || generaPublicId(),
+            status: campi.status || "active",
+            verified: campi.verified === true,
+            reportsCount: Number(campi.reportsCount) || 0,
+            likes: Number(campi.likes) || 0,
+            dislikes: Number(campi.dislikes) || 0,
+            createdAt: campi.createdAt || adesso,
+            updatedAt: adesso,
+          };
+          delete annuncio.id;
+          await d1SalvaAnnuncio(env, tipo, id, annuncio);
+        }
+
+        await registraModificheCacheAnnunci(
+          env,
+          [{ tipo, id, azione: "set", dati: { ...annuncio, id } }],
+          "salvataggio annuncio"
+        );
+        return rispostaJson({ ok: true, id, annuncio: { ...annuncio, id } });
+      } catch (errore) {
+        return rispostaJson(
+          { ok: false, error: `Salvataggio non riuscito: ${errore.message}` },
+          502
+        );
+      }
+    }
+
+    // Pubblica un annuncio come ospite in D1 con token per eliminarlo.
+    if (url.pathname === "/api/annunci/ospite" && request.method === "POST") {
+      let body;
+      try {
+        body = await request.json();
+      } catch {
+        return rispostaJson({ ok: false, error: "Richiesta non valida." }, 400);
+      }
+      const tipo = String(body?.tipo || "").trim();
+      if (!D1_TIPI_ANNUNCI.includes(tipo)) {
+        return rispostaJson({ ok: false, error: "Tipo annuncio non valido." }, 400);
+      }
+      const dati = body?.dati && typeof body.dati === "object" ? body.dati : {};
+      try {
+        const id = idCasuale();
+        const adesso = new Date().toISOString();
+        const token = Array.from(crypto.getRandomValues(new Uint8Array(24)))
+          .map((b) => b.toString(16).padStart(2, "0"))
+          .join("");
+        const annuncio = {
+          ...dati,
+          ownerId: "",
+          guest: true,
+          contactInApp: false,
+          publicId: generaPublicId(),
+          status: "active",
+          verified: false,
+          reportsCount: 0,
+          likes: 0,
+          dislikes: 0,
+          createdAt: adesso,
+          updatedAt: adesso,
+        };
+        delete annuncio.id;
+        await d1SalvaAnnuncio(env, tipo, id, annuncio);
+        await d1SalvaSegreto(env, id, {
+          listingId: id,
+          token,
+          deleted: false,
+          createdAt: adesso,
+        });
+        await registraModificheCacheAnnunci(
+          env,
+          [{ tipo, id, azione: "set", dati: { ...annuncio, id } }],
+          "nuovo annuncio ospite"
+        );
+        return rispostaJson({
+          ok: true,
+          id,
+          tipo,
+          token,
+          createdAt: Date.now(),
+          title: annuncio.title || "",
+        });
+      } catch (errore) {
+        return rispostaJson(
+          { ok: false, error: `Pubblicazione non riuscita: ${errore.message}` },
+          502
+        );
+      }
+    }
+
+    // Elimina un annuncio ospite entro 10 minuti con il token segreto.
+    if (
+      url.pathname === "/api/annunci/elimina-ospite" &&
+      request.method === "POST"
+    ) {
+      let body;
+      try {
+        body = await request.json();
+      } catch {
+        return rispostaJson({ ok: false, error: "Richiesta non valida." }, 400);
+      }
+      const listingId = String(body?.listingId || "").trim();
+      const tipo = String(body?.tipo || "").trim();
+      const token = String(body?.token || "").trim();
+      if (
+        !/^[A-Za-z0-9_-]{1,128}$/.test(listingId) ||
+        !D1_TIPI_ANNUNCI.includes(tipo) ||
+        !token
+      ) {
+        return rispostaJson({ ok: false, error: "Annuncio non valido." }, 400);
+      }
+      try {
+        const segreto = await d1LeggiSegreto(env, listingId);
+        if (!segreto || segreto.token !== token) {
+          return rispostaJson(
+            { ok: false, error: "Eliminazione non autorizzata." },
+            403
+          );
+        }
+        const quando = Date.parse(segreto.createdAt || "");
+        if (!Number.isFinite(quando) || Date.now() - quando > 10 * 60 * 1000) {
+          return rispostaJson(
+            { ok: false, error: "Tempo scaduto: non puoi più eliminare questo annuncio." },
+            403
+          );
+        }
+        const annuncio = await d1LeggiAnnuncio(env, tipo, listingId);
+        if (annuncio) {
+          await d1EliminaAnnuncio(env, tipo, listingId);
+        }
+        await d1EliminaSegreto(env, listingId);
+        let messaggiAggiornati = 0;
+        try {
+          messaggiAggiornati = await sincronizzaEliminazioneAnnuncio(
+            env,
+            listingId,
+            tipo,
+            "sistema"
+          );
+        } catch (errore) {
+          console.warn("Sync chat eliminazione ospite non riuscita:", errore.message);
+        }
+        await registraModificheCacheAnnunci(
+          env,
+          [{ tipo, id: listingId, azione: "delete" }],
+          "eliminazione ospite"
+        );
+        return rispostaJson({
+          ok: true,
+          eliminato: Boolean(annuncio),
+          messaggiAggiornati,
+        });
+      } catch (errore) {
+        return rispostaJson(
+          { ok: false, error: `Eliminazione non riuscita: ${errore.message}` },
           502
         );
       }

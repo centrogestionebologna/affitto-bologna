@@ -126,13 +126,28 @@ export const classeBordoGenere = (valore) => {
   return "";
 };
 
-export function testoGenere(valore) {
+// Valore da mostrare nell'annuncio: vuoto se manca o se è "Indifferente".
+export function testoOpzione(valore) {
   const testo = String(valore || "").trim();
-  // Quando il genere è indifferente non va mostrato nell'annuncio.
-  if (!testo || testo.toLowerCase() === "indifferente") return "";
+  if (!testo || /^indifferente$/i.test(testo)) return "";
+  return testo;
+}
+
+export function testoGenere(valore) {
+  const testo = testoOpzione(valore);
+  if (!testo) return "";
   const sesso = sessoGenere(testo);
   const cuore = sesso === "femmina" ? "🩷" : sesso === "maschio" ? "🩵" : "🤍";
   return `${cuore} Genere: ${testo}`;
+}
+
+// Preferenza di genere senza l'etichetta "Genere", per gli annunci cerco.
+export function testoPreferenzaGenere(valore) {
+  const testo = testoOpzione(valore);
+  if (!testo) return "";
+  const sesso = sessoGenere(testo);
+  const cuore = sesso === "femmina" ? "🩷" : sesso === "maschio" ? "🩵" : "🤍";
+  return `${cuore} ${testo}`;
 }
 
 export const OCCUPAZIONI = [
@@ -314,7 +329,32 @@ export const OCCUPAZIONE_PERSONA = [
   "Studente lavoratore",
 ];
 
-// Riga "Chi sono" di un annuncio "cerco posto letto", senza i campi nascosti
+// Dati su chi cerca, per gli annunci "cerco" importati che non hanno
+// il profilo "Chi sono" (es. genere e occupazione scritti nella riga Excel).
+export function chiCercaDaPreferenze(a) {
+  const righe = [];
+
+  const genere =
+    {
+      "Solo ragazze": "🩷 Ragazza",
+      "Preferibilmente ragazze": "🩷 Ragazza",
+      "Solo ragazzi": "💙 Ragazzo",
+      "Preferibilmente ragazzi": "💙 Ragazzo",
+    }[a.genderPreference] || "";
+  if (genere) righe.push(genere);
+
+  const occupazione =
+    {
+      "Solo studenti": "🎓 Studente/studentessa",
+      "Solo lavoratori": "💼 Lavoratore/lavoratrice",
+      "Studenti e lavoratori": "🎓💼 Studente o lavoratore",
+    }[a.occupationPreference] || "";
+  if (occupazione) righe.push(occupazione);
+
+  return righe;
+}
+
+// Riga "Chi sono" di un annuncio "cerco", senza i campi nascosti
 export function chiSono(a) {
   const s = a.selfInfo;
   if (!s) return [];
@@ -450,6 +490,35 @@ export function testoAnnuncioChat(messaggio, catalogo = []) {
   }
 
   return `${casa ? "🏠" : "👥"} ${testo}`;
+}
+
+// Corpo del messaggio annuncio per la scheda in chat: l'etichetta in alto
+// (es. "Offerta posto coinquilini") mostra già la categoria, quindi la prima
+// riga del testo non deve ripeterla. Restano tipologia, zona e prezzo.
+export function corpoAnnuncioChat(messaggio, catalogo = []) {
+  const testo = testoAnnuncioChat(messaggio, catalogo);
+
+  const righe = testo
+    .split("\n")
+    .map((riga, indice) => {
+      if (indice !== 0) return riga;
+
+      // Toglie l'icona iniziale (emoji o simboli).
+      const pulita = riga.replace(/^[^\p{L}\p{N}€]+/u, "").trim();
+      const conTipologia = pulita.match(
+        /^(?:Offerta|Ricerca)\s+(?:casa|posto[^:]*)\s*:\s*(.*)$/i
+      );
+      if (conTipologia) return conTipologia[1].trim();
+
+      if (/^(?:Offerta|Ricerca)\s+(?:casa|posto(?:\s+coinquilino\/a)?)\s*$/i.test(pulita)) {
+        return "";
+      }
+
+      return pulita;
+    })
+    .filter((riga, indice) => !(indice === 0 && riga === ""));
+
+  return righe.join("\n");
 }
 
 // Etichetta chiara per i messaggi della chat che pubblicano un annuncio.

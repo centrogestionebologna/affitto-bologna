@@ -21,7 +21,12 @@ import {
   geocodificaIndirizzo,
 } from "../services/mappa";
 import { pubblicaInChat } from "../services/annunci";
-import { invalidaCacheAnnunci } from "../services/annunciCache";
+import { inviaNotificaAdmin } from "../services/notificheAdmin";
+import {
+  caricaAnnunciAdmin,
+  salvaAnnuncioWorker,
+  segnaCacheDaRicaricare,
+} from "../services/annunciCache";
 import {
   DURATE,
   GENERI,
@@ -127,9 +132,8 @@ function MappaAdmin() {
   const gruppoMarkerRef = useRef(null);
 
   const scaricaDati = useCallback(async () => {
-    const [caseSnap, coinqSnap, posSnap, chatSnap] = await Promise.all([
-      getDocs(query(collection(db, PROPERTIES), limit(500))),
-      getDocs(query(collection(db, ROOMMATES), limit(500))),
+    const [annunci, posSnap, chatSnap] = await Promise.all([
+      caricaAnnunciAdmin(),
       getDocs(query(collection(db, "listingLocations"), limit(1000))),
       getDocs(
         query(
@@ -140,15 +144,13 @@ function MappaAdmin() {
       ),
     ]);
 
-    const case_ = caseSnap.docs.map((d) => ({
-      id: d.id,
+    const case_ = (annunci.properties || []).map((a) => ({
+      ...a,
       _tipo: PROPERTIES,
-      ...d.data(),
     }));
-    const coinq = coinqSnap.docs.map((d) => ({
-      id: d.id,
+    const coinq = (annunci.roommateAds || []).map((a) => ({
+      ...a,
       _tipo: ROOMMATES,
-      ...d.data(),
     }));
 
     const mappaPosizioni = {};
@@ -654,23 +656,15 @@ function MappaAdmin() {
         dati.hiddenFields = ["gender", "occupation", "smoker", "pets"];
       }
 
-      const listingRef = doc(collection(db, tipo));
-      const batch = writeBatch(db);
-
-      batch.set(listingRef, {
-        ...dati,
+      const salvato = await salvaAnnuncioWorker({
+        tipo,
+        dati,
         ownerId: auth.currentUser.uid,
-        publicId: generaPublicId(),
-        status: "active",
-        verified: false,
-        reportsCount: 0,
-        likes: 0,
-        dislikes: 0,
-        createdAt: serverTimestamp(),
       });
+      const nuovoId = salvato.id;
 
-      batch.set(doc(db, "listingLocations", listingRef.id), {
-        listingId: listingRef.id,
+      await setDoc(doc(db, "listingLocations", nuovoId), {
+        listingId: nuovoId,
         listingType: tipo,
         address: draft.address.trim(),
         zone: draft.zone,
@@ -683,14 +677,15 @@ function MappaAdmin() {
         createdBy: auth.currentUser.uid,
       });
 
-      await batch.commit();
-      await invalidaCacheAnnunci(
-        [{ tipo, id: listingRef.id }],
-        "nuovo annuncio mappa"
-      );
+      await segnaCacheDaRicaricare([tipo]);
 
       // Ogni annuncio creato viene annunciato anche in chat.
-      await pubblicaInChat({ id: listingRef.id, ...dati }, tipo, "new");
+      await pubblicaInChat({ id: nuovoId, ...dati }, tipo, "new");
+      inviaNotificaAdmin(
+        "nuovoAnnuncio",
+        `Nuovo annuncio: "${dati.title}" (${tipo === "roommateAds" ? "Coinquilini" : "Casa"})`,
+        { listingId: nuovoId, listingType: tipo }
+      );
       applicaDati(await scaricaDati());
 
       setDraft(null);

@@ -13,6 +13,8 @@ import {
 import { auth, db } from "../firebase";
 import PageContainer from "../components/PageContainer";
 import ComunicazioniServizio from "../components/ComunicazioniServizio";
+import ImpostazioniNotifiche from "../components/ImpostazioniNotifiche";
+import { tipoNotificaAdmin } from "../services/notificheAdmin";
 import { percorsoDettaglio, secondi } from "../utils/helpers";
 
 const ICONE = {
@@ -39,6 +41,10 @@ const iconaNotifica = (notifica) => {
     }
 
     return "✅";
+  }
+
+  if (notifica.type === "admin") {
+    return tipoNotificaAdmin(notifica.adminTipo)?.icona || "🛡";
   }
 
   return ICONE[notifica.type] || "🔔";
@@ -85,6 +91,8 @@ function Notifiche() {
     }
     if (n.type === "contact") {
       navigate("/annunci");
+    } else if (n.type === "admin" && n.adminTipo === "messaggioChat") {
+      navigate("/chat");
     } else if (n.listingId && n.listingType) {
       navigate(percorsoDettaglio(n.listingType, n.listingId));
     }
@@ -111,6 +119,8 @@ function Notifiche() {
   return (
     <PageContainer>
       <h1 className="titolo-pagina">🔔 Notifiche</h1>
+
+      <ImpostazioniNotifiche />
 
       <ComunicazioniServizio />
 

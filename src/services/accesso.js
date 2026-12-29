@@ -7,6 +7,7 @@ import {
 } from "firebase/firestore";
 
 import { db } from "../firebase";
+import { inviaNotificaAdmin } from "./notificheAdmin";
 
 // Crea il profilo la prima volta che un account accede.
 export async function preparaProfilo(user) {
@@ -45,5 +46,9 @@ export async function preparaProfilo(user) {
     } catch (error) {
       console.error("Contatore iscritti non aggiornato", error);
     }
+
+    // Avvisa gli admin del nuovo iscritto.
+    const nome = user.displayName || user.email || "senza nome";
+    inviaNotificaAdmin("nuovoIscritto", `Nuovo iscritto: ${nome}`);
   }
 }

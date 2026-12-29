@@ -12,6 +12,7 @@ import {
 
 import { auth, db } from "../firebase";
 import { creaNotifica, nomeCorrente } from "../services/annunci";
+import { inviaNotificaAdmin } from "../services/notificheAdmin";
 
 export default function useFavorites() {
   const [favDocs, setFavDocs] = useState([]);
@@ -74,6 +75,12 @@ export default function useFavorites() {
         listingId: annuncio.id,
         listingType: tipo,
       });
+
+      inviaNotificaAdmin(
+        "preferito",
+        `${nomeCorrente()} ha salvato "${annuncio.title}" nei preferiti`,
+        { listingId: annuncio.id, listingType: tipo }
+      );
     },
     [favIds]
   );

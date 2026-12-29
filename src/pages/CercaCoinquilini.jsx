@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 
 import { caricaAnnunciTipo } from "../services/annunciCache";
 import PageContainer from "../components/PageContainer";
+import EsploraHero from "../components/EsploraHero";
 import Filtri from "../components/Filtri.jsx";
 import ListingCard from "../components/ListingCard.jsx";
 import AzioniAnnuncio from "../components/AzioniAnnuncio.jsx";
@@ -62,7 +63,7 @@ function CercaCoinquilini() {
 
   return (
     <PageContainer>
-      <h1 className="titolo-pagina">👥 Cerca Coinquilini</h1>
+      <EsploraHero tipo={ROOMMATES} numeroAnnunci={annunci.length} />
 
       <div className="tabs" role="tablist">
         <button
