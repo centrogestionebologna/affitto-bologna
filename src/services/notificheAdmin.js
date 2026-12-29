@@ -114,7 +114,8 @@ export async function inviaNotificaAdmin(chiave, messaggio, opzioni = {}) {
     await Promise.all(
       snap.docs.map(async (documento) => {
         const admin = documento.data();
-        if (documento.id === attore.uid || admin.banned) return;
+        // Le notifiche admin vanno solo agli account con ruolo admin attivo.
+        if (admin.role !== "admin" || documento.id === attore.uid || admin.banned) return;
         if (!preferenzaAttivaAdmin(admin, chiave)) return;
 
         await addDoc(collection(db, "notifications"), {

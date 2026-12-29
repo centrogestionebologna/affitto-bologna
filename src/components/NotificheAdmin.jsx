@@ -21,7 +21,7 @@ function NotificheAdmin() {
 
   useEffect(() => {
     const uid = auth.currentUser?.uid;
-    if (!uid) return undefined;
+    if (!uid || !isAdmin) return undefined;
 
     const q = query(
       collection(db, "notifications"),
@@ -43,7 +43,7 @@ function NotificheAdmin() {
         setCaricamento(false);
       }
     );
-  }, []);
+  }, [isAdmin]);
 
   const salvate = profilo?.notificheAdmin || {};
   const prefs =
@@ -77,13 +77,17 @@ function NotificheAdmin() {
     }
   };
 
+  if (!isAdmin) return null;
+
   return (
     <div className="notifiche-admin">
-      <h2 className="sezione__titolo">🔔 Notifiche admin</h2>
+      <h2 className="sezione__titolo">🛡 Centro notifiche admin</h2>
       <p className="tenue">
-        Scegli per quali eventi del sito vuoi ricevere una notifica. Se spegni
-        un tipo, non ricevi più né la notifica nel centro né la push sul
-        dispositivo.
+        Solo per gli amministratori. Scegli per quali eventi del sito vuoi
+        ricevere una notifica riservata agli admin. Se spegni un tipo, non
+        ricevi più né la notifica in questo centro né la push sul dispositivo.
+        Gli utenti normali ricevono solo le notifiche di base e non vedono
+        queste impostazioni.
       </p>
 
       <div className="scheda notifiche-admin__interruttori">
@@ -116,7 +120,7 @@ function NotificheAdmin() {
       {errore && <p className="alert alert--errore">{errore}</p>}
       {messaggio && <p className="alert alert--ok">{messaggio}</p>}
 
-      <h2 className="sezione__titolo">📥 Ultime notifiche ricevute</h2>
+      <h2 className="sezione__titolo">📥 Ultime notifiche admin ricevute</h2>
       {caricamento ? (
         <p className="caricamento">Caricamento notifiche...</p>
       ) : notifiche.length === 0 ? (

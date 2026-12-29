@@ -47,7 +47,10 @@ function useNotificheNonLette() {
 
     return onSnapshot(
       q,
-      (snap) => setNonLette(snap.size),
+      // Le notifiche admin non compaiono nel centro notifiche utente e
+      // non devono contare nel contatore delle notifiche di base.
+      (snap) =>
+        setNonLette(snap.docs.filter((d) => d.data().type !== "admin").length),
       (error) => {
         console.error("Impossibile leggere le notifiche:", error);
         setNonLette(0);

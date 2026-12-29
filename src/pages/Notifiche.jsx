@@ -14,7 +14,6 @@ import { auth, db } from "../firebase";
 import PageContainer from "../components/PageContainer";
 import ComunicazioniServizio from "../components/ComunicazioniServizio";
 import ImpostazioniNotifiche from "../components/ImpostazioniNotifiche";
-import { tipoNotificaAdmin } from "../services/notificheAdmin";
 import { percorsoDettaglio, secondi } from "../utils/helpers";
 
 const ICONE = {
@@ -43,10 +42,6 @@ const iconaNotifica = (notifica) => {
     return "✅";
   }
 
-  if (notifica.type === "admin") {
-    return tipoNotificaAdmin(notifica.adminTipo)?.icona || "🛡";
-  }
-
   return ICONE[notifica.type] || "🔔";
 };
 
@@ -65,9 +60,12 @@ function Notifiche() {
     return onSnapshot(
       q,
       (snap) => {
+        // Il centro notifiche utente mostra solo le notifiche di base.
+        // Le notifiche admin vivono solo nel centro notifiche della dashboard.
         setNotifiche(
           snap.docs
             .map((d) => ({ id: d.id, ...d.data() }))
+            .filter((n) => n.type !== "admin")
             .sort((a, b) => secondi(b.createdAt) - secondi(a.createdAt))
         );
         setErrore("");
@@ -91,8 +89,6 @@ function Notifiche() {
     }
     if (n.type === "contact") {
       navigate("/annunci");
-    } else if (n.type === "admin" && n.adminTipo === "messaggioChat") {
-      navigate("/chat");
     } else if (n.listingId && n.listingType) {
       navigate(percorsoDettaglio(n.listingType, n.listingId));
     }
@@ -119,6 +115,10 @@ function Notifiche() {
   return (
     <PageContainer>
       <h1 className="titolo-pagina">🔔 Notifiche</h1>
+      <p className="tenue">
+        Notifiche di base del tuo account: chat, annunci, richieste di
+        contatto, preferiti, modifiche e comunicazioni di servizio.
+      </p>
 
       <ImpostazioniNotifiche />
 

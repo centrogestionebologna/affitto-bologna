@@ -168,7 +168,7 @@ function ImpostazioniNotifiche() {
 
   return (
     <div className="scheda impostazioni-notifiche">
-      <h2>🔔 Notifiche push</h2>
+      <h2>🔔 Notifiche push di base</h2>
 
       {stato.caricamento ? (
         <p className="caricamento">Verifica...</p>
@@ -178,7 +178,9 @@ function ImpostazioniNotifiche() {
         <>
           <p className="tenue">
             Ricevi un avviso sul dispositivo per ogni messaggio in chat
-            (annunci compresi) e per ogni notifica del centro notifiche.
+            (annunci compresi) e per ogni notifica di base del tuo account.
+            Le notifiche riservate agli amministratori sono separate e non
+            compaiono qui.
           </p>
 
           <GuidaNotifiche stato={stato} />
@@ -237,10 +239,11 @@ function ImpostazioniNotifiche() {
       <div className="impostazioni-notifiche__prefs">
         <h3>⚙️ Preferenze notifiche push</h3>
         <p className="tenue">
-          Scegli quali notifiche push ricevere. Le preferenze valgono per i
-          messaggi in chat e per gli annunci pubblicati in chat. Le notifiche
-          su richieste di contatto, preferiti e comunicazioni ti arrivano
-          sempre.
+          Scegli quali notifiche push di base ricevere. Le preferenze valgono
+          per i messaggi in chat e per gli annunci pubblicati in chat. Le
+          notifiche su richieste di contatto, preferiti e comunicazioni ti
+          arrivano sempre. Le notifiche admin sono solo per gli
+          amministratori e si impostano nella dashboard admin.
         </p>
 
         {caricamentoPrefs ? (

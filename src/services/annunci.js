@@ -33,6 +33,15 @@ export const nomeCorrente = () => {
   return "Utente";
 };
 
+// Notifiche di base per tutti gli utenti. Le notifiche admin (type "admin")
+// si creano solo con inviaNotificaAdmin e hanno un centro separato.
+const TIPI_NOTIFICHE_BASE = new Set([
+  "contact",
+  "favorite",
+  "edit",
+  "decision",
+]);
+
 // Una notifica fallita non deve mai bloccare l'azione principale
 export async function creaNotifica({
   userId,
@@ -43,6 +52,10 @@ export async function creaNotifica({
   decision = null,
 }) {
   if (!userId || userId === auth.currentUser.uid) return;
+  if (!TIPI_NOTIFICHE_BASE.has(type)) {
+    console.warn(`Tipo di notifica base non valido: ${type}`);
+    return;
+  }
 
   try {
 await addDoc(collection(db, "notifications"), {
