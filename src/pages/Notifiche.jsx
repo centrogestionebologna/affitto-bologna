@@ -15,6 +15,12 @@ import { auth, db } from "../firebase";
 import PageContainer from "../components/PageContainer";
 import ComunicazioniServizio from "../components/ComunicazioniServizio";
 import ImpostazioniNotifiche from "../components/ImpostazioniNotifiche";
+import {
+  salvaAnnuncioWorker,
+  segnaCacheDaRicaricare,
+} from "../services/annunciCache";
+import { eliminaAnnuncioConChat } from "../services/sincronia";
+import { inviaNotificaAdmin } from "../services/notificheAdmin";
 import { percorsoDettaglio, secondi } from "../utils/helpers";
 
 const ICONE = {
@@ -22,6 +28,7 @@ const ICONE = {
   favorite: "❤️",
   edit: "✏️",
   service: "📢",
+  renew: "⏳",
 };
 
 const iconaNotifica = (notifica) => {
@@ -51,6 +58,8 @@ function Notifiche() {
   const [notifiche, setNotifiche] = useState([]);
   const [caricamento, setCaricamento] = useState(true);
   const [errore, setErrore] = useState("");
+  const [esito, setEsito] = useState("");
+  const [occupata, setOccupata] = useState("");
 
   useEffect(() => {
     const q = query(
@@ -80,6 +89,12 @@ function Notifiche() {
     );
   }, []);
 
+  useEffect(() => {
+    if (!esito) return undefined;
+    const t = setTimeout(() => setEsito(""), 5000);
+    return () => clearTimeout(t);
+  }, [esito]);
+
   const apri = async (n) => {
     if (!n.read) {
       try {
@@ -89,6 +104,8 @@ function Notifiche() {
       }
     }
     if (n.type === "contact") {
+      navigate("/annunci");
+    } else if (n.type === "renew") {
       navigate("/annunci");
     } else if (n.listingId && n.listingType) {
       navigate(percorsoDettaglio(n.listingType, n.listingId));
@@ -139,6 +156,60 @@ function Notifiche() {
     }
   };
 
+  // Promemoria annuncio: il proprietario conferma che è ancora disponibile.
+  const confermaDisponibile = async (n) => {
+    setOccupata(n.id);
+    setEsito("");
+    try {
+      await salvaAnnuncioWorker({
+        tipo: n.listingType,
+        id: n.listingId,
+        campi: {
+          ultimaConfermaAt: new Date().toISOString(),
+          promemoriaInviatoAt: null,
+        },
+      });
+      await segnaCacheDaRicaricare([n.listingType]);
+      await updateDoc(doc(db, "notifications", n.id), { read: true });
+      setEsito("Grazie! L'annuncio resta online e ti ricontrolleremo più avanti.");
+    } catch (error) {
+      console.error(error);
+      const testo = String(error?.message || "");
+      if (/non trovato/i.test(testo)) {
+        await deleteDoc(doc(db, "notifications", n.id)).catch(() => {});
+        setEsito("L'annuncio non esiste più: promemoria rimosso.");
+      } else {
+        setEsito("Operazione non riuscita, riprova.");
+      }
+    } finally {
+      setOccupata("");
+    }
+  };
+
+  // Promemoria annuncio: il proprietario elimina l'annuncio non più valido.
+  const eliminaDaPromemoria = async (n) => {
+    if (!window.confirm("Eliminare questo annuncio? Non sarà più visibile nel sito.")) {
+      return;
+    }
+    setOccupata(n.id);
+    setEsito("");
+    try {
+      await eliminaAnnuncioConChat(n.listingId, n.listingType);
+      await segnaCacheDaRicaricare([n.listingType]);
+      inviaNotificaAdmin(
+        "annuncioEliminato",
+        `Annuncio eliminato: ${n.message || n.listingId}`
+      );
+      await deleteDoc(doc(db, "notifications", n.id));
+      setEsito("Annuncio eliminato.");
+    } catch (error) {
+      console.error(error);
+      setEsito("Eliminazione non riuscita, riprova.");
+    } finally {
+      setOccupata("");
+    }
+  };
+
   const nonLette = notifiche.filter((n) => !n.read).length;
 
   return (
@@ -152,6 +223,8 @@ function Notifiche() {
       <ImpostazioniNotifiche />
 
       <ComunicazioniServizio />
+
+      {esito && <p className="alert alert--ok">{esito}</p>}
 
       {caricamento ? (
         <p className="caricamento">Caricamento notifiche...</p>
@@ -182,37 +255,71 @@ function Notifiche() {
           </div>
 
           <ul className="notifiche">
-            {notifiche.map((n) => (
-              <li className="notifica-riga" key={n.id}>
-                <button
-                  type="button"
-                  className={"notifica" + (n.read ? "" : " notifica--nuova")}
-                  onClick={() => apri(n)}
+            {notifiche.map((n) => {
+              const promemoria =
+                n.type === "renew" && n.listingId && n.listingType;
+
+              return (
+                <li
+                  className={
+                    "notifica-riga" + (promemoria ? " notifica-riga--promemoria" : "")
+                  }
+                  key={n.id}
                 >
-                  <span className="notifica__icona">{iconaNotifica(n)}</span>
-                  <span className="notifica__testo">
-                    {n.message}
-                    {n.createdAt?.toDate && (
-                      <small className="tenue">
-                        {n.createdAt.toDate().toLocaleString("it-IT", {
-                          dateStyle: "short",
-                          timeStyle: "short",
-                        })}
-                      </small>
+                  <div className="notifica-riga__contenuto">
+                    <button
+                      type="button"
+                      className={"notifica" + (n.read ? "" : " notifica--nuova")}
+                      onClick={() => apri(n)}
+                    >
+                      <span className="notifica__icona">{iconaNotifica(n)}</span>
+                      <span className="notifica__testo">
+                        {n.message}
+                        {n.createdAt?.toDate && (
+                          <small className="tenue">
+                            {n.createdAt.toDate().toLocaleString("it-IT", {
+                              dateStyle: "short",
+                              timeStyle: "short",
+                            })}
+                          </small>
+                        )}
+                      </span>
+                    </button>
+
+                    {promemoria && (
+                      <div className="notifica__azioni-promemoria">
+                        <button
+                          type="button"
+                          className="btn btn--primario btn--piccolo"
+                          disabled={occupata === n.id}
+                          onClick={() => confermaDisponibile(n)}
+                        >
+                          ✅ Ancora disponibile
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn--pericolo btn--piccolo"
+                          disabled={occupata === n.id}
+                          onClick={() => eliminaDaPromemoria(n)}
+                        >
+                          🗑 Elimina annuncio
+                        </button>
+                      </div>
                     )}
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  className="notifica__elimina"
-                  onClick={() => elimina(n)}
-                  aria-label="Elimina notifica"
-                  title="Elimina notifica"
-                >
-                  🗑
-                </button>
-              </li>
-            ))}
+                  </div>
+
+                  <button
+                    type="button"
+                    className="notifica__elimina"
+                    onClick={() => elimina(n)}
+                    aria-label="Elimina notifica"
+                    title="Elimina notifica"
+                  >
+                    🗑
+                  </button>
+                </li>
+              );
+            })}
           </ul>
         </>
       )}

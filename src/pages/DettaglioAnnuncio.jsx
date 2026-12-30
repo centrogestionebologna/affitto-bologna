@@ -198,17 +198,20 @@ function DettaglioAnnuncio({
         <Recensioni userId={annuncio.ownerId} puoiRecensire={approvata} />
       )}
 
-      {tipo === PROPERTIES && (
-        <Suggerimenti
-          referenti={[annuncio]}
-          esclusi={[annuncio.id]}
-          onApri={
-            dentroPopup && onApriAnnuncio
-              ? (suggerito) => onApriAnnuncio(PROPERTIES, suggerito.id)
-              : undefined
-          }
-        />
-      )}
+      <Suggerimenti
+        tipo={tipo}
+        soloStessoIntento
+        riempi
+        limite={4}
+        titolo="✨ Annunci simili"
+        referenti={[annuncio]}
+        esclusi={[annuncio.id]}
+        onApri={
+          dentroPopup && onApriAnnuncio
+            ? (suggerito) => onApriAnnuncio(tipo, suggerito.id)
+            : undefined
+        }
+      />
     </Contenitore>
   );
 }

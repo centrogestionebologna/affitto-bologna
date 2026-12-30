@@ -4720,6 +4720,84 @@ async function eseguiImportExcel(env, trigger) {
 }
 
 // ---------------------------------------------------------------------------
+// Promemoria annunci: avvisa chi ha un annuncio online da 3 settimane.
+// La notifica ha i pulsanti "Ancora disponibile" e "Elimina annuncio".
+// ---------------------------------------------------------------------------
+const GIORNI_PROMEMORIA = 21;
+const GIORNI_RIPETIZIONE_PROMEMORIA = 14;
+const MAX_PROMEMORIA_PER_GIRO = 40;
+const MILLISECONDI_GIORNO = 24 * 60 * 60 * 1000;
+
+async function inviaPromemoriaAnnunci(env) {
+  const adesso = Date.now();
+  const soglia = adesso - GIORNI_PROMEMORIA * MILLISECONDI_GIORNO;
+  const ripeti = GIORNI_RIPETIZIONE_PROMEMORIA * MILLISECONDI_GIORNO;
+  const scritture = [];
+  let inviati = 0;
+
+  for (const tipo of D1_TIPI_ANNUNCI) {
+    const lista = await d1TuttiAnnunci(env, tipo);
+    for (const annuncio of lista) {
+      if (inviati >= MAX_PROMEMORIA_PER_GIRO) break;
+      if ((annuncio.status || "active") !== "active") continue;
+      if (!annuncio.ownerId || annuncio.guest === true || annuncio.sourceUrl) continue;
+      if (annuncio.source === "excel") continue;
+
+      const creato = Date.parse(annuncio.createdAt || "");
+      if (!Number.isFinite(creato)) continue;
+      const ultimaConferma = Date.parse(annuncio.ultimaConfermaAt || "") || creato;
+      if (ultimaConferma > soglia) continue;
+
+      const ultimoPromemoria = Date.parse(annuncio.promemoriaInviatoAt || "") || 0;
+      if (ultimoPromemoria && adesso - ultimoPromemoria < ripeti) continue;
+
+      const titolo = String(annuncio.title || "il tuo annuncio").slice(0, 120);
+      const messaggio =
+        `Il tuo annuncio "${titolo}" è ancora disponibile? ` +
+        "Confermalo per tenerlo online oppure eliminalo.";
+      const id = `promemoria_${tipo}_${annuncio.id}_${adesso}`;
+
+      scritture.push({
+        update: {
+          name: nomeDocumento(env, `notifications/${id}`),
+          fields: toFields({
+            userId: annuncio.ownerId,
+            type: "renew",
+            message: messaggio,
+            listingId: annuncio.id,
+            listingType: tipo,
+            read: false,
+            createdAt: new Date(adesso),
+          }),
+        },
+      });
+      scritture.push({
+        update: {
+          name: nomeDocumento(env, `pushJobs/${id}`),
+          fields: toFields({
+            userId: annuncio.ownerId,
+            title: "⏳ Il tuo annuncio è ancora disponibile?",
+            body: messaggio,
+            url: "/notifiche",
+            createdAt: new Date(adesso),
+          }),
+        },
+      });
+
+      // Segna il promemoria inviato: non si ripete per 14 giorni.
+      await d1SalvaAnnuncio(env, tipo, annuncio.id, {
+        ...annuncio,
+        promemoriaInviatoAt: new Date(adesso).toISOString(),
+      });
+      inviati += 1;
+    }
+  }
+
+  if (scritture.length) await fsCommit(env, scritture);
+  return inviati;
+}
+
+// ---------------------------------------------------------------------------
 // Handler HTTP
 // ---------------------------------------------------------------------------
 export default {
@@ -4740,6 +4818,14 @@ export default {
       }
     } catch (errore) {
       console.error("Pulizia memoria non riuscita:", errore.message);
+    }
+    try {
+      const promemoria = await inviaPromemoriaAnnunci(env);
+      if (promemoria > 0) {
+        console.log(`Promemoria annunci inviati: ${promemoria}.`);
+      }
+    } catch (errore) {
+      console.error("Promemoria annunci non riusciti:", errore.message);
     }
   },
 

@@ -16,17 +16,29 @@ import {
   intentoAnnuncio,
   offertaSenzaPosizione,
 } from "../utils/helpers";
+import {
+  azzeraUltimaRicerca,
+  descriviRicerca,
+  leggiUltimaRicerca,
+  salvaUltimaRicerca,
+} from "../utils/ultimaRicerca";
 
 // La lista mostra pochi annunci alla volta; la mappa li riceve sempre tutti.
 const ANNUNCI_PER_PAGINA = 12;
 const ANNUNCI_SUCCESSIVI = 12;
+const SEZIONE = "casa";
 
 function CercaCasa() {
   const [annunci, setAnnunci] = useState([]);
   const [caricamento, setCaricamento] = useState(true);
   const [errore, setErrore] = useState("");
-  const [tab, setTab] = useState("offro");
-  const [filtri, setFiltri] = useState({ ...FILTRI_INIZIALI });
+  const [salvata] = useState(() => leggiUltimaRicerca(SEZIONE));
+  const [tab, setTab] = useState(salvata?.tab || "offro");
+  const [filtri, setFiltri] = useState(() => ({
+    ...FILTRI_INIZIALI,
+    ...(salvata?.filtri || {}),
+  }));
+  const [ripristinata, setRipristinata] = useState(Boolean(salvata));
   const [quanti, setQuanti] = useState(ANNUNCI_PER_PAGINA);
 
   const { favIds, toggle } = useFavorites();
@@ -51,10 +63,29 @@ function CercaCasa() {
     carica();
   }, []);
 
+  // Ricorda l'ultima ricerca fatta in questa sezione.
+  useEffect(() => {
+    if (caricamento) return;
+    salvaUltimaRicerca(SEZIONE, { tab, filtri });
+  }, [tab, filtri, caricamento]);
+
   const aggiornaFiltri = (valore) => {
     setFiltri(valore);
     setQuanti(ANNUNCI_PER_PAGINA);
+    setRipristinata(false);
   };
+
+  const azzeraRicerca = () => {
+    setTab("offro");
+    setFiltri({ ...FILTRI_INIZIALI });
+    setQuanti(ANNUNCI_PER_PAGINA);
+    setRipristinata(false);
+    azzeraUltimaRicerca(SEZIONE);
+  };
+
+  const descrizioneRicerca = ripristinata
+    ? descriviRicerca(tab, filtri, { casa: true })
+    : "";
 
   const risultati = useMemo(
     () =>
@@ -86,6 +117,22 @@ function CercaCasa() {
     <PageContainer>
       <EsploraHero tipo={PROPERTIES} />
 
+      {ripristinata && (
+        <div className="ricerca-ripristinata" role="status">
+          <span className="ricerca-ripristinata__testo">
+            🔄 Ultima ricerca ripristinata
+            {descrizioneRicerca ? `: ${descrizioneRicerca}` : ""}
+          </span>
+          <button
+            type="button"
+            className="btn btn--sec btn--piccolo"
+            onClick={azzeraRicerca}
+          >
+            ✖ Azzera ricerca
+          </button>
+        </div>
+      )}
+
       <div className="tabs" role="tablist">
         <button
           type="button"
@@ -95,6 +142,7 @@ function CercaCasa() {
           onClick={() => {
             setTab("offro");
             setQuanti(ANNUNCI_PER_PAGINA);
+            setRipristinata(false);
           }}
         >
           📢 Case offerte
@@ -107,6 +155,7 @@ function CercaCasa() {
           onClick={() => {
             setTab("cerco");
             setQuanti(ANNUNCI_PER_PAGINA);
+            setRipristinata(false);
           }}
         >
           🔎 Cercano casa

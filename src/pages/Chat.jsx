@@ -38,6 +38,7 @@ import {
   testoAnnuncioChat,
 } from "../utils/helpers";
 import { mascheraContatti, mascheraLink, trovaLink } from "../utils/contatti";
+import { segnaChatLetta } from "../utils/chatLetta";
 import { MenuNavigazione } from "../components/Navbar";
 import ContattaChatModal from "../components/ContattaChatModal";
 import AnnuncioPopup from "../components/AnnuncioPopup";
@@ -178,6 +179,11 @@ const [indiceFissato, setIndiceFissato] = useState(0);
   useEffect(() => {
     if (!uid) registraAccesso("ospitiChat");
   }, [uid]);
+
+  // Segna la chat come letta: il numero di messaggi non letti sparisce.
+  useEffect(() => {
+    if (uid) segnaChatLetta(uid);
+  }, [uid, messaggi]);
 
   useEffect(() => {
     const limite = auth.currentUser ? MESSAGGI_CARICATI : MESSAGGI_OSPITE;

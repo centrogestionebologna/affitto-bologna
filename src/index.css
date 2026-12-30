@@ -1412,7 +1412,7 @@ textarea:focus {
   cursor: pointer;
 }
 
-.barra-chat-globale__apri span:last-child {
+.barra-chat-globale__apri .barra-chat-globale__etichetta {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -5179,5 +5179,184 @@ textarea:focus {
 
   .miei-annunci__stat strong {
     font-size: 1.3rem;
+  }
+}
+
+/* ===== Badge messaggi chat non letti ===== */
+.barra-chat-globale__apri .barra-chat-globale__badge {
+  display: grid;
+  place-items: center;
+  flex: 0 0 auto;
+  min-width: 24px;
+  height: 24px;
+  margin-left: auto;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--fav);
+  color: #fff;
+  font-size: 0.75rem;
+  font-weight: 700;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+/* ===== Home: avvisi notifiche e ultimi annunci ===== */
+.home-avvisi {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 14px;
+  padding: 12px 16px;
+  border: 1px solid #f0d9a4;
+  border-radius: 18px;
+  background: #fff8e8;
+  color: var(--inchiostro);
+  text-decoration: none;
+  box-shadow: 0 8px 20px rgba(19, 34, 29, 0.05);
+  transition: border-color 0.15s ease, transform 0.15s ease;
+}
+
+.home-avvisi:hover {
+  border-color: var(--saffron);
+  transform: translateY(-1px);
+}
+
+.home-avvisi__icona {
+  font-size: 1.25rem;
+  line-height: 1;
+}
+
+.home-avvisi__testo {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.home-avvisi__testo strong {
+  font-size: 0.95rem;
+}
+
+.home-avvisi__testo small {
+  color: var(--tenue);
+  font-size: 0.8rem;
+}
+
+.home-avvisi__freccia {
+  color: var(--saffron-scuro);
+  font-weight: 700;
+}
+
+.home-ultimi {
+  margin-bottom: 18px;
+}
+
+.home-ultimi__testa {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.home-ultimi__testa .sezione__titolo {
+  margin-bottom: 0;
+}
+
+.home-ultimi__scelte {
+  display: flex;
+  gap: 6px;
+}
+
+.home-ultimi__scelta {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 11px;
+  border: 1px solid var(--bordo);
+  border-radius: 999px;
+  background: var(--carta);
+  color: var(--primario-scuro);
+  font-size: 0.78rem;
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.home-ultimi__scelta:hover {
+  border-color: var(--primario);
+}
+
+.home-ultimi__tutte {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.home-ultimi__tutte .btn {
+  flex: 1 1 160px;
+}
+
+/* ===== Ultima ricerca ripristinata ===== */
+.ricerca-ripristinata {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  margin-bottom: 12px;
+  padding: 10px 14px;
+  border: 1px solid #bfe3d2;
+  border-radius: 16px;
+  background: #f2fbf6;
+  color: var(--inchiostro);
+  font-size: 0.86rem;
+}
+
+.ricerca-ripristinata__testo {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+
+/* ===== Promemoria annunci in Notifiche ===== */
+.notifica-riga__contenuto {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.notifica-riga__contenuto .notifica {
+  flex: none;
+  margin-bottom: 0;
+}
+
+.notifica__azioni-promemoria {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-left: 2px;
+}
+
+.notifica__azioni-promemoria .btn {
+  flex: 1 1 140px;
+}
+
+@media (max-width: 420px) {
+  .home-avvisi {
+    padding: 10px 12px;
+    gap: 10px;
+  }
+
+  .home-avvisi__testo strong {
+    font-size: 0.9rem;
+  }
+
+  .home-ultimi__scelta {
+    padding: 4px 9px;
+    font-size: 0.74rem;
   }
 }

@@ -7,13 +7,17 @@ import {
 } from "react-router-dom";
 import {
   collection,
+  limit,
   onSnapshot,
+  orderBy,
   query,
   where,
 } from "firebase/firestore";
 
 import { auth, db } from "../firebase";
+import useNotificheNonLette from "../hooks/useNotificheNonLette";
 import useUtente from "../hooks/useUtente";
+import { leggiChatLetta, segnaChatLetta } from "../utils/chatLetta";
 
 const VOCI = [
   { to: "/chat", icona: "💬", label: "Chat" },
@@ -31,34 +35,46 @@ const VOCI_OSPITE = [
   { to: "/", icona: "🔑", label: "Accedi" },
 ];
 
-function useNotificheNonLette() {
-  const [nonLette, setNonLette] = useState(0);
+// Messaggi in chat non ancora letti: conta i messaggi arrivati dopo l'ultima
+// volta che l'utente ha aperto la chat in questo browser.
+function useChatNonLetti(percorso) {
+  const [nonLetti, setNonLetti] = useState(0);
 
   useEffect(() => {
     const utente = auth.currentUser;
+    if (!utente || percorso === "/chat") return undefined;
 
-    if (!utente) return undefined;
+    let ultimoLetto = leggiChatLetta(utente.uid);
+    if (!ultimoLetto) {
+      // Primo accesso: da ora contano solo i messaggi nuovi.
+      ultimoLetto = Date.now();
+      segnaChatLetta(utente.uid, ultimoLetto);
+    }
 
     const q = query(
-      collection(db, "notifications"),
-      where("userId", "==", utente.uid),
-      where("read", "==", false)
+      collection(db, "chatMessages"),
+      where("createdAt", ">", new Date(ultimoLetto)),
+      orderBy("createdAt", "desc"),
+      limit(30)
     );
 
     return onSnapshot(
       q,
-      // Le notifiche admin non compaiono nel centro notifiche utente e
-      // non devono contare nel contatore delle notifiche di base.
       (snap) =>
-        setNonLette(snap.docs.filter((d) => d.data().type !== "admin").length),
+        setNonLetti(
+          snap.docs.filter((d) => {
+            const m = d.data();
+            return m.deleted !== true && m.senderId !== utente.uid;
+          }).length
+        ),
       (error) => {
-        console.error("Impossibile leggere le notifiche:", error);
-        setNonLette(0);
+        console.error("Impossibile leggere i messaggi non letti:", error);
+        setNonLetti(0);
       }
     );
-  }, []);
+  }, [percorso]);
 
-  return nonLette;
+  return nonLetti;
 }
 
 export function MenuNavigazione({ className = "" }) {
@@ -182,6 +198,7 @@ function Navbar() {
   const location = useLocation();
   const navigate = useNavigate();
   const utente = auth.currentUser;
+  const chatNonLetti = useChatNonLetti(location.pathname);
 
   // Nella chat la barra viene generata direttamente da Chat.jsx,
   // perché contiene anche il vero campo per inviare i messaggi.
@@ -215,10 +232,24 @@ function Navbar() {
         type="button"
         className="barra-chat-globale__apri"
         onClick={() => navigate("/chat")}
-        aria-label="Apri la chat"
+        aria-label={
+          chatNonLetti
+            ? `Apri la chat, ${chatNonLetti} messaggi non letti`
+            : "Apri la chat"
+        }
       >
         <span aria-hidden="true">💬</span>
-        <span>Clicca qui per scrivere nella chat</span>
+        <span className="barra-chat-globale__etichetta">
+          Clicca qui per scrivere nella chat
+        </span>
+        {chatNonLetti > 0 && (
+          <span
+            className="barra-chat-globale__badge"
+            aria-label={`${chatNonLetti} messaggi non letti`}
+          >
+            {chatNonLetti > 99 ? "99+" : chatNonLetti}
+          </span>
+        )}
       </button>
 
       <MenuNavigazione />

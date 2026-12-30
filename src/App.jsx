@@ -1,31 +1,36 @@
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { onAuthStateChanged } from "firebase/auth";
 import { BrowserRouter, Link, NavLink, Navigate, Route, Routes } from "react-router-dom";
 
 import { auth } from "./firebase";
 
-import Login from "./pages/Login";
-import Onboarding from "./pages/Onboarding";
-import Home from "./pages/Home";
-import CercaCasa from "./pages/CercaCasa";
-import CercaCoinquilini from "./pages/CercaCoinquilini";
-import DettaglioAnnuncio from "./pages/DettaglioAnnuncio";
-import MieiAnnunci from "./pages/MieiAnnunci";
-import Profilo from "./pages/Profilo";
-import ProfiloPubblico from "./pages/ProfiloPubblico";
-import Preferiti from "./pages/Preferiti";
-import Notifiche from "./pages/Notifiche";
-import Chat from "./pages/Chat";
-import AdminDashboard from "./pages/AdminDashboard";
-import AccessoTest from "./pages/AccessoTest";
 import AccessoRichiesto from "./components/AccessoRichiesto";
-import AreaSocial from "./pages/AreaSocial";
-
 import Caricamento from "./components/Caricamento";
 import Navbar from "./components/Navbar";
 import useUtente from "./hooks/useUtente";
-import { esci, sincronizzaNotifichePush } from "./services/push";
-import { PROPERTIES, ROOMMATES } from "./utils/helpers";
+
+// Nomi delle due sezioni di annunci (come in utils/helpers.js).
+// Sono scritti qui per non caricare subito tutti gli elenchi delle vie.
+const PROPERTIES = "properties";
+const ROOMMATES = "roommateAds";
+
+// Ogni pagina arriva solo quando serve: il sito si apre prima e scarica
+// meno dati all'inizio.
+const Login = lazy(() => import("./pages/Login"));
+const Onboarding = lazy(() => import("./pages/Onboarding"));
+const Home = lazy(() => import("./pages/Home"));
+const CercaCasa = lazy(() => import("./pages/CercaCasa"));
+const CercaCoinquilini = lazy(() => import("./pages/CercaCoinquilini"));
+const DettaglioAnnuncio = lazy(() => import("./pages/DettaglioAnnuncio"));
+const MieiAnnunci = lazy(() => import("./pages/MieiAnnunci"));
+const Profilo = lazy(() => import("./pages/Profilo"));
+const ProfiloPubblico = lazy(() => import("./pages/ProfiloPubblico"));
+const Preferiti = lazy(() => import("./pages/Preferiti"));
+const Notifiche = lazy(() => import("./pages/Notifiche"));
+const Chat = lazy(() => import("./pages/Chat"));
+const AdminDashboard = lazy(() => import("./pages/AdminDashboard"));
+const AccessoTest = lazy(() => import("./pages/AccessoTest"));
+const AreaSocial = lazy(() => import("./pages/AreaSocial"));
 
 const TEST_LOGIN = import.meta.env.VITE_TEST_LOGIN === "true";
 
@@ -48,7 +53,13 @@ function AppAutenticata() {
           <p>
             Il tuo account è stato sospeso dagli amministratori della community.
           </p>
-          <button type="button" className="btn btn--sec btn--blocco" onClick={() => esci()}>
+          <button
+            type="button"
+            className="btn btn--sec btn--blocco"
+            onClick={() =>
+              import("./services/push").then((modulo) => modulo.esci())
+            }
+          >
             Esci
           </button>
         </div>
@@ -57,7 +68,11 @@ function AppAutenticata() {
   }
 
   if (!profilo?.onboardingCompleted) {
-    return <Onboarding profilo={profilo} contatti={contatti} />;
+    return (
+      <Suspense fallback={<Caricamento />}>
+        <Onboarding profilo={profilo} contatti={contatti} />
+      </Suspense>
+    );
   }
 
   return (
@@ -69,27 +84,29 @@ function AppAutenticata() {
         </Link>
       </header>
 
-      <Routes>
-        <Route path="/" element={<Home />} />
-        <Route path="/casa" element={<CercaCasa />} />
-        <Route path="/coinquilini" element={<CercaCoinquilini />} />
-        <Route path="/chat" element={<Chat />} />
-        <Route path="/annunci" element={<MieiAnnunci />} />
-        <Route path="/profilo" element={<Profilo />} />
-        <Route path="/utente/:id" element={<ProfiloPubblico />} />
-        <Route path="/preferiti" element={<Preferiti />} />
-        <Route path="/notifiche" element={<Notifiche />} />
-        <Route path="/admin" element={<AdminDashboard />} />
-        <Route
-          path="/annuncio/:id"
-          element={<DettaglioAnnuncio tipo={PROPERTIES} />}
-        />
-        <Route
-          path="/coinquilino/:id"
-          element={<DettaglioAnnuncio tipo={ROOMMATES} />}
-        />
-        <Route path="*" element={<Navigate to="/" replace />} />
-      </Routes>
+      <Suspense fallback={<Caricamento />}>
+        <Routes>
+          <Route path="/" element={<Home />} />
+          <Route path="/casa" element={<CercaCasa />} />
+          <Route path="/coinquilini" element={<CercaCoinquilini />} />
+          <Route path="/chat" element={<Chat />} />
+          <Route path="/annunci" element={<MieiAnnunci />} />
+          <Route path="/profilo" element={<Profilo />} />
+          <Route path="/utente/:id" element={<ProfiloPubblico />} />
+          <Route path="/preferiti" element={<Preferiti />} />
+          <Route path="/notifiche" element={<Notifiche />} />
+          <Route path="/admin" element={<AdminDashboard />} />
+          <Route
+            path="/annuncio/:id"
+            element={<DettaglioAnnuncio tipo={PROPERTIES} />}
+          />
+          <Route
+            path="/coinquilino/:id"
+            element={<DettaglioAnnuncio tipo={ROOMMATES} />}
+          />
+          <Route path="*" element={<Navigate to="/" replace />} />
+        </Routes>
+      </Suspense>
 
       <Navbar />
     </>
@@ -152,7 +169,7 @@ function PaginaPubblica({ children }) {
           </Link>
         </div>
       </header>
-      {children}
+      <Suspense fallback={<Caricamento />}>{children}</Suspense>
       <Navbar />
     </>
   );
@@ -162,68 +179,70 @@ function PaginaPubblica({ children }) {
 // invitati a registrarsi per contattare, salvare e usare la chat.
 function AppPubblica() {
   return (
-    <Routes>
-      <Route path="/" element={<Login />} />
-      <Route path="/casa" element={<PaginaPubblica><CercaCasa /></PaginaPubblica>} />
-      <Route
-        path="/coinquilini"
-        element={<PaginaPubblica><CercaCoinquilini /></PaginaPubblica>}
-      />
-      <Route
-        path="/annuncio/:id"
-        element={<PaginaPubblica><DettaglioAnnuncio tipo={PROPERTIES} /></PaginaPubblica>}
-      />
-      <Route
-        path="/coinquilino/:id"
-        element={<PaginaPubblica><DettaglioAnnuncio tipo={ROOMMATES} /></PaginaPubblica>}
-      />
-      <Route
-        path="/chat"
-        element={
-          <PaginaPubblica>
-            <AccessoRichiesto tipo="chat" variante="pagina" />
-          </PaginaPubblica>
-        }
-      />
-      <Route
-        path="/notifiche"
-        element={
-          <PaginaPubblica>
-            <AccessoRichiesto tipo="notifiche" variante="pagina" />
-          </PaginaPubblica>
-        }
-      />
-      <Route
-        path="/preferiti"
-        element={
-          <PaginaPubblica>
-            <AccessoRichiesto tipo="preferiti" variante="pagina" />
-          </PaginaPubblica>
-        }
-      />
-      <Route
-        path="/profilo"
-        element={
-          <PaginaPubblica>
-            <AccessoRichiesto tipo="generico" variante="pagina" />
-          </PaginaPubblica>
-        }
-      />
-      <Route
-        path="/annunci"
-        element={
-          <PaginaPubblica>
-            <AccessoRichiesto tipo="generico" variante="pagina" />
-          </PaginaPubblica>
-        }
-      />
-      {/* Pagina di accesso ai profili di prova: esiste solo con
-          VITE_TEST_LOGIN=true al momento del build. */}
-      {TEST_LOGIN && <Route path="/accesso-test" element={<AccessoTest />} />}
-      {/* Ogni altra rotta mostra l'accesso: dopo il login si torna
-          esattamente alla pagina richiesta. */}
-      <Route path="*" element={<Login />} />
-    </Routes>
+    <Suspense fallback={<Caricamento />}>
+      <Routes>
+        <Route path="/" element={<Login />} />
+        <Route path="/casa" element={<PaginaPubblica><CercaCasa /></PaginaPubblica>} />
+        <Route
+          path="/coinquilini"
+          element={<PaginaPubblica><CercaCoinquilini /></PaginaPubblica>}
+        />
+        <Route
+          path="/annuncio/:id"
+          element={<PaginaPubblica><DettaglioAnnuncio tipo={PROPERTIES} /></PaginaPubblica>}
+        />
+        <Route
+          path="/coinquilino/:id"
+          element={<PaginaPubblica><DettaglioAnnuncio tipo={ROOMMATES} /></PaginaPubblica>}
+        />
+        <Route
+          path="/chat"
+          element={
+            <PaginaPubblica>
+              <AccessoRichiesto tipo="chat" variante="pagina" />
+            </PaginaPubblica>
+          }
+        />
+        <Route
+          path="/notifiche"
+          element={
+            <PaginaPubblica>
+              <AccessoRichiesto tipo="notifiche" variante="pagina" />
+            </PaginaPubblica>
+          }
+        />
+        <Route
+          path="/preferiti"
+          element={
+            <PaginaPubblica>
+              <AccessoRichiesto tipo="preferiti" variante="pagina" />
+            </PaginaPubblica>
+          }
+        />
+        <Route
+          path="/profilo"
+          element={
+            <PaginaPubblica>
+              <AccessoRichiesto tipo="generico" variante="pagina" />
+            </PaginaPubblica>
+          }
+        />
+        <Route
+          path="/annunci"
+          element={
+            <PaginaPubblica>
+              <AccessoRichiesto tipo="generico" variante="pagina" />
+            </PaginaPubblica>
+          }
+        />
+        {/* Pagina di accesso ai profili di prova: esiste solo con
+            VITE_TEST_LOGIN=true al momento del build. */}
+        {TEST_LOGIN && <Route path="/accesso-test" element={<AccessoTest />} />}
+        {/* Ogni altra rotta mostra l'accesso: dopo il login si torna
+            esattamente alla pagina richiesta. */}
+        <Route path="*" element={<Login />} />
+      </Routes>
+    </Suspense>
   );
 }
 
@@ -238,7 +257,10 @@ function App() {
 
       if (currentUser) {
         // Ricollega l'eventuale sottoscrizione push già presente nel browser.
-        sincronizzaNotifichePush(currentUser.uid);
+        // Il modulo arriva in sottofondo: non blocca l'apertura del sito.
+        import("./services/push")
+          .then((modulo) => modulo.sincronizzaNotifichePush(currentUser.uid))
+          .catch(() => {});
       }
     });
 
@@ -251,7 +273,9 @@ function App() {
         <Caricamento />
       ) : user ? (
         EMAIL_SOCIAL.includes((user.email || "").toLowerCase()) ? (
-          <AreaSocial key={user.uid} />
+          <Suspense fallback={<Caricamento />}>
+            <AreaSocial key={user.uid} />
+          </Suspense>
         ) : (
           <AppAutenticata key={user.uid} />
         )

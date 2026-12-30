@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 
-import DettaglioAnnuncio from "../pages/DettaglioAnnuncio";
+// Il dettaglio arriva solo quando si apre un annuncio: alleggerisce le pagine.
+const DettaglioAnnuncio = lazy(() => import("../pages/DettaglioAnnuncio"));
 
 function PopupInterno({ tipo, id, chiudi }) {
   const [corrente, setCorrente] = useState({ tipo, id });
@@ -40,13 +41,17 @@ function PopupInterno({ tipo, id, chiudi }) {
           ✕
         </button>
         <div className="annuncio-popup__scorri" ref={scorriRef}>
-          <DettaglioAnnuncio
-            tipo={corrente.tipo}
-            id={corrente.id}
-            dentroPopup
-            onChiudi={chiudi}
-            onApriAnnuncio={apriAnnuncio}
-          />
+          <Suspense
+            fallback={<p className="caricamento">Caricamento annuncio...</p>}
+          >
+            <DettaglioAnnuncio
+              tipo={corrente.tipo}
+              id={corrente.id}
+              dentroPopup
+              onChiudi={chiudi}
+              onApriAnnuncio={apriAnnuncio}
+            />
+          </Suspense>
         </div>
       </div>
     </div>
