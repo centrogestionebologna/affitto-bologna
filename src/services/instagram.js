@@ -14,6 +14,13 @@ export const ANNUNCI_PER_SLIDE = 3;
 // solo annunci, senza immagine di copertina.
 export const MASSIMO_SLIDE = 10;
 
+// Reel Instagram: immagini verticali 1080×1920 px (formato 9:16).
+export const ALTEZZA_REEL = 1920;
+// Annunci per immagine verticale: 6 schede restano leggibili da telefono.
+export const ANNUNCI_PER_REEL = 6;
+// Un reel mostra al massimo 10 immagini verticali.
+export const MASSIMO_SLIDE_REEL = 10;
+
 const COLORI = {
   verde: "#0e5c4c",
   verdeScuro: "#083f35",
@@ -164,7 +171,14 @@ export function datiAnnuncio(a) {
 
 const rangeTesto = (da, a) => (da === a ? `${da}` : `${da}–${a}`);
 
-export function costruisciCaroselli(annunci, esclusi = []) {
+function costruisciImmagini(annunci, esclusi, opzioni) {
+  const {
+    annunciPerSlide,
+    massimoSlide,
+    prefissoId,
+    formato,
+    etichetta,
+  } = opzioni;
   const usati = esclusi instanceof Set ? esclusi : new Set(esclusi || []);
   const attivi = (annunci || []).filter(
     (a) =>
@@ -183,47 +197,69 @@ export function costruisciCaroselli(annunci, esclusi = []) {
 
     if (!lista.length) return [];
 
-    // Solo immagini di annunci: al massimo 10 immagini da 3 annunci l'una.
-    const perCarosello = MASSIMO_SLIDE * ANNUNCI_PER_SLIDE;
+    // Solo immagini di annunci, senza copertina.
+    const perImmagine = massimoSlide * annunciPerSlide;
     const blocchi = [];
 
-    for (let inizio = 0; inizio < lista.length; inizio += perCarosello) {
-      blocchi.push(lista.slice(inizio, inizio + perCarosello));
+    for (let inizio = 0; inizio < lista.length; inizio += perImmagine) {
+      blocchi.push(lista.slice(inizio, inizio + perImmagine));
     }
 
     return blocchi.map((blocco, indiceBlocco) => {
-      const primo = indiceBlocco * perCarosello + 1;
-      const ultimo = indiceBlocco * perCarosello + blocco.length;
+      const primo = indiceBlocco * perImmagine + 1;
+      const ultimo = indiceBlocco * perImmagine + blocco.length;
       const slides = [];
 
-      for (let i = 0; i < blocco.length; i += ANNUNCI_PER_SLIDE) {
+      for (let i = 0; i < blocco.length; i += annunciPerSlide) {
         slides.push({
-          kind: "annunci",
+          kind: formato === "reel" ? "reel" : "annunci",
+          formato,
           titolo: `${gruppo.riga1} ${gruppo.riga2}`,
-          annunci: blocco.slice(i, i + ANNUNCI_PER_SLIDE).map(datiAnnuncio),
+          annunci: blocco.slice(i, i + annunciPerSlide).map(datiAnnuncio),
           numero: slides.length + 1,
-          totale: Math.ceil(blocco.length / ANNUNCI_PER_SLIDE),
+          totale: Math.ceil(blocco.length / annunciPerSlide),
         });
       }
 
-      const id =
-        blocchi.length > 1
-          ? `${gruppo.chiave}-${indiceBlocco + 1}`
-          : gruppo.chiave;
+      const id = `${prefissoId}${gruppo.chiave}${
+        blocchi.length > 1 ? `-${indiceBlocco + 1}` : ""
+      }`;
+      const etichettaBase = etichetta(gruppo.etichetta);
 
       return {
         id,
         etichetta:
           blocchi.length > 1
-            ? `${gruppo.etichetta} (${rangeTesto(primo, ultimo)})`
-            : gruppo.etichetta,
+            ? `${etichettaBase} (${rangeTesto(primo, ultimo)})`
+            : etichettaBase,
         fileBase: `affitto-bologna_${id}`,
+        formato,
         tipo: gruppo.tipo,
         cerco: gruppo.cerco,
         totaleAnnunci: blocco.length,
         slides,
       };
     });
+  });
+}
+
+export function costruisciCaroselli(annunci, esclusi = []) {
+  return costruisciImmagini(annunci, esclusi, {
+    annunciPerSlide: ANNUNCI_PER_SLIDE,
+    massimoSlide: MASSIMO_SLIDE,
+    prefissoId: "",
+    formato: "quadrato",
+    etichetta: (nome) => nome,
+  });
+}
+
+export function costruisciReels(annunci, esclusi = []) {
+  return costruisciImmagini(annunci, esclusi, {
+    annunciPerSlide: ANNUNCI_PER_REEL,
+    massimoSlide: MASSIMO_SLIDE_REEL,
+    prefissoId: "reel-",
+    formato: "reel",
+    etichetta: (nome) => `Reel · ${nome}`,
   });
 }
 
@@ -599,14 +635,88 @@ function disegnaSlideAnnunci(ctx, slide, risorse) {
   ctx.restore();
 }
 
-export function disegnaSlide(ctx, slide, risorse, dimensione = LATO_IMMAGINE) {
+function disegnaReel(ctx, slide, risorse) {
+  ctx.fillStyle = COLORI.crema;
+  ctx.fillRect(0, 0, LATO_IMMAGINE, ALTEZZA_REEL);
+
+  // Intestazione: logo, titolo del reel, numero immagine.
+  disegnaLogo(ctx, risorse.logo, 60, 56, 168, 126);
+
   ctx.save();
-  ctx.clearRect(0, 0, dimensione, dimensione);
-  const scala = dimensione / LATO_IMMAGINE;
+  ctx.textAlign = "left";
+  ctx.textBaseline = "alphabetic";
+  ctx.fillStyle = COLORI.verde;
+  ctx.font = `700 38px ${FONT_TITOLI}`;
+  ctx.fillText(testoAccorciato(ctx, slide.titolo, 520), 250, 112);
+  ctx.fillStyle = COLORI.tenue;
+  ctx.font = `500 27px ${FONT_TESTO}`;
+  ctx.fillText("Annunci a Bologna · Reel", 252, 152);
+  ctx.restore();
+
+  ctx.save();
+  ctx.font = `700 28px ${FONT_TESTO}`;
+  const etichetta = `${slide.numero}/${slide.totale}`;
+  const larghezza = Math.ceil(ctx.measureText(etichetta).width) + 44;
+  rettangoloArrotondato(ctx, 1020 - larghezza, 84, larghezza, 56, 28);
+  ctx.fillStyle = COLORI.verde;
+  ctx.fill();
+  ctx.fillStyle = COLORI.bianco;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText(etichetta, 1020 - larghezza / 2, 113);
+  ctx.restore();
+
+  // Schede degli annunci: sei per immagine verticale.
+  const schede = slide.annunci || [];
+  const margineSuperiore = 222;
+  const altezzaScheda = 250;
+  const spazio = 18;
+
+  schede.forEach((annuncio, i) => {
+    disegnaAnnuncio(
+      ctx,
+      annuncio,
+      60,
+      margineSuperiore + i * (altezzaScheda + spazio),
+      960,
+      altezzaScheda
+    );
+  });
+
+  // Piede.
+  ctx.save();
+  ctx.font = `500 26px ${FONT_TESTO}`;
+  ctx.fillStyle = COLORI.tenue;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText(
+    "Affitto Bologna · community di studenti e lavoratori",
+    540,
+    1874
+  );
+  ctx.restore();
+}
+
+export function disegnaSlide(
+  ctx,
+  slide,
+  risorse,
+  larghezza = LATO_IMMAGINE,
+  altezza
+) {
+  const reel = slide.formato === "reel" || slide.kind === "reel";
+  const alt =
+    altezza ||
+    Math.round(larghezza * (reel ? ALTEZZA_REEL / LATO_IMMAGINE : 1));
+  const scala = larghezza / LATO_IMMAGINE;
+  ctx.save();
+  ctx.clearRect(0, 0, larghezza, alt);
   ctx.scale(scala, scala);
 
   if (slide.kind === "copertina") {
     disegnaCopertina(ctx, slide, risorse);
+  } else if (reel) {
+    disegnaReel(ctx, slide, risorse);
   } else {
     disegnaSlideAnnunci(ctx, slide, risorse);
   }
@@ -616,21 +726,25 @@ export function disegnaSlide(ctx, slide, risorse, dimensione = LATO_IMMAGINE) {
 
 export async function generaAnteprima(slide, dimensione = 420) {
   const risorse = await preparaRisorse();
+  const reel = slide.formato === "reel" || slide.kind === "reel";
   const canvas = document.createElement("canvas");
   canvas.width = dimensione;
-  canvas.height = dimensione;
+  canvas.height = Math.round(
+    dimensione * (reel ? ALTEZZA_REEL / LATO_IMMAGINE : 1)
+  );
   const ctx = canvas.getContext("2d");
-  disegnaSlide(ctx, slide, risorse, dimensione);
+  disegnaSlide(ctx, slide, risorse, canvas.width, canvas.height);
   return canvas.toDataURL("image/jpeg", 0.86);
 }
 
 export async function esportaSlidePng(slide) {
   const risorse = await preparaRisorse();
+  const reel = slide.formato === "reel" || slide.kind === "reel";
   const canvas = document.createElement("canvas");
   canvas.width = LATO_IMMAGINE;
-  canvas.height = LATO_IMMAGINE;
+  canvas.height = reel ? ALTEZZA_REEL : LATO_IMMAGINE;
   const ctx = canvas.getContext("2d");
-  disegnaSlide(ctx, slide, risorse, LATO_IMMAGINE);
+  disegnaSlide(ctx, slide, risorse, canvas.width, canvas.height);
   return new Promise((risolvi) => canvas.toBlob(risolvi, "image/png"));
 }
 

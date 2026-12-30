@@ -3466,6 +3466,28 @@ button.menu-navigazione__voce {
   color: var(--tenue);
 }
 
+.instagram__sezione {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.instagram__lista {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.carosello__slide--reel {
+  width: 150px;
+}
+
+.carosello__slide--reel img,
+.carosello__slide--reel .carosello__slide-vuota {
+  width: 150px;
+  height: 267px;
+}
+
 /* ===== Pagina accesso social ===== */
 .social-pagina {
   min-height: 100vh;

@@ -1586,12 +1586,14 @@ function ComunicazioniAdmin({ utenti }) {
 function InstagramAdmin() {
   return (
     <div>
-      <h2 className="sezione__titolo">📸 Caroselli Instagram</h2>
+      <h2 className="sezione__titolo">📸 Caroselli e reel Instagram</h2>
       <p className="tenue">
-        Immagini quadrate 1080×1080 px pronte da pubblicare su Instagram.
-        Ogni immagine mostra tipologia, eventuale preferenza di genere,
-        prezzo e zona degli annunci. Ogni carosello contiene solo annunci,
-        al massimo 10 immagini; quelli già usati vengono esclusi.
+        Immagini quadrate 1080×1080 px per i post e immagini verticali
+        1080×1920 px (formato 9:16) per i reel Instagram. Ogni immagine
+        mostra tipologia, eventuale preferenza di genere, prezzo e zona
+        degli annunci. Solo annunci, senza copertina: al massimo 10 immagini
+        per carosello e 6 annunci per immagine nei reel; quelli già usati
+        vengono esclusi.
       </p>
       <CaroselliInstagram />
     </div>

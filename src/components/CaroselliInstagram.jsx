@@ -3,8 +3,11 @@ import { arrayUnion, doc, getDoc, updateDoc } from "firebase/firestore";
 
 import { auth, db } from "../firebase";
 import {
+  ANNUNCI_PER_REEL,
+  MASSIMO_SLIDE_REEL,
   caricaTuttiAnnunci,
   costruisciCaroselli,
+  costruisciReels,
   esportaSlidePng,
   generaAnteprima,
   nomeFileSlide,
@@ -142,18 +145,27 @@ function CaroselliInstagram({ annunci: annunciProp }) {
     () => costruisciCaroselli(annunci || [], usati),
     [annunci, usati]
   );
+  const reels = useMemo(
+    () => costruisciReels(annunci || [], usati),
+    [annunci, usati]
+  );
+  const tutti = useMemo(() => [...caroselli, ...reels], [caroselli, reels]);
 
   useEffect(() => {
     let attivo = true;
 
-    if (!caroselli.length) return undefined;
+    if (!tutti.length) return undefined;
 
     (async () => {
       try {
-        for (const carosello of caroselli) {
+        for (const carosello of tutti) {
           for (let i = 0; i < carosello.slides.length; i += 1) {
+            const slide = carosello.slides[i];
             const chiave = `${carosello.id}:${i}`;
-            const immagine = await generaAnteprima(carosello.slides[i]);
+            const immagine = await generaAnteprima(
+              slide,
+              slide.formato === "reel" ? 240 : 420
+            );
             if (!attivo) return;
             setAnteprime((precedenti) => ({ ...precedenti, [chiave]: immagine }));
           }
@@ -166,7 +178,7 @@ function CaroselliInstagram({ annunci: annunciProp }) {
     return () => {
       attivo = false;
     };
-  }, [caroselli]);
+  }, [tutti]);
 
   const scarica = async (carosello, indici) => {
     if (inDownload) return;
@@ -199,89 +211,126 @@ function CaroselliInstagram({ annunci: annunciProp }) {
 
   if (caricamento) return <p className="caricamento">Caricamento annunci...</p>;
 
+  const listaImmagini = (lista) => (
+    <div className="instagram__lista">
+      {lista.map((carosello) => {
+        const reel = carosello.formato === "reel";
+        return (
+          <div
+            className={"scheda carosello" + (reel ? " carosello--reel" : "")}
+            key={carosello.id}
+          >
+            <div className="carosello__testa">
+              <div>
+                <h3>{carosello.etichetta}</h3>
+                <p className="tenue">
+                  {carosello.totaleAnnunci} annunci · {carosello.slides.length}{" "}
+                  {carosello.slides.length === 1 ? "immagine" : "immagini"}{" "}
+                  {reel ? "verticali 1080×1920 px" : "1080×1080 px"}
+                </p>
+              </div>
+              <button
+                type="button"
+                className="btn btn--primario btn--piccolo"
+                onClick={() =>
+                  scarica(
+                    carosello,
+                    carosello.slides.map((_, i) => i)
+                  )
+                }
+                disabled={Boolean(inDownload)}
+              >
+                {inDownload === carosello.id
+                  ? "Download in corso..."
+                  : reel
+                    ? "⬇ Scarica reel"
+                    : "⬇ Scarica carosello"}
+              </button>
+            </div>
+
+            <div className="carosello__slide-lista">
+              {carosello.slides.map((slide, i) => {
+                const chiave = `${carosello.id}:${i}`;
+                return (
+                  <figure
+                    className={
+                      "carosello__slide" +
+                      (reel ? " carosello__slide--reel" : "")
+                    }
+                    key={chiave}
+                  >
+                    {anteprime[chiave] ? (
+                      <img
+                        src={anteprime[chiave]}
+                        alt={`${carosello.etichetta}, immagine ${i + 1}`}
+                      />
+                    ) : (
+                      <div className="carosello__slide-vuota">…</div>
+                    )}
+                    <figcaption>
+                      <span>
+                        {i + 1}/{carosello.slides.length}
+                      </span>
+                      <button
+                        type="button"
+                        className="btn btn--sec btn--piccolo"
+                        onClick={() => scarica(carosello, [i])}
+                        disabled={Boolean(inDownload)}
+                      >
+                        ⬇ PNG
+                      </button>
+                    </figcaption>
+                  </figure>
+                );
+              })}
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+
+  const nessuno = (parola) => (
+    <p className="tenue">
+      {usati.length > 0
+        ? `Tutti gli annunci attivi sono già stati usati nei ${parola}.`
+        : `Nessun annuncio attivo da trasformare in ${parola}.`}
+    </p>
+  );
+
   return (
     <div className="instagram">
       <p className="tenue instagram__nota">
-        ℹ️ Gli annunci presenti nei caroselli scaricati vengono segnati come
-        usati e non compaiono più nei caroselli successivi.
+        ℹ️ Gli annunci presenti nelle immagini scaricate (caroselli e reel)
+        vengono segnati come usati e non compaiono più nelle immagini
+        successive.
       </p>
 
       {usati.length > 0 && (
         <p className="tenue">
           🚫 {usati.length}{" "}
-          {usati.length === 1 ? "annuncio già usato escluso" : "annunci già usati esclusi"}.
+          {usati.length === 1
+            ? "annuncio già usato escluso"
+            : "annunci già usati esclusi"}.
         </p>
       )}
 
       {errore && <p className="alert alert--errore">{errore}</p>}
 
-      {!caroselli.length && (
+      <section className="instagram__sezione">
+        <h2 className="sezione__titolo">🖼️ Caroselli · immagini quadrate</h2>
+        {caroselli.length ? listaImmagini(caroselli) : nessuno("caroselli")}
+      </section>
+
+      <section className="instagram__sezione">
+        <h2 className="sezione__titolo">🎬 Reel Instagram · immagini verticali</h2>
         <p className="tenue">
-          {usati.length > 0
-            ? "Tutti gli annunci attivi sono già stati usati nei caroselli."
-            : "Nessun annuncio attivo da trasformare in caroselli."}
+          Immagini verticali di 1080×1920 px, nel formato 9:16 dei reel
+          Instagram. Ogni immagine contiene fino a {ANNUNCI_PER_REEL} annunci;
+          ogni reel arriva a {MASSIMO_SLIDE_REEL} immagini.
         </p>
-      )}
-
-      {caroselli.map((carosello) => (
-        <div className="scheda carosello" key={carosello.id}>
-          <div className="carosello__testa">
-            <div>
-              <h3>{carosello.etichetta}</h3>
-              <p className="tenue">
-                {carosello.totaleAnnunci} annunci · {carosello.slides.length}{" "}
-                immagini 1080×1080 px
-              </p>
-            </div>
-            <button
-              type="button"
-              className="btn btn--primario btn--piccolo"
-              onClick={() =>
-                scarica(
-                  carosello,
-                  carosello.slides.map((_, i) => i)
-                )
-              }
-              disabled={Boolean(inDownload)}
-            >
-              {inDownload === carosello.id
-                ? "Download in corso..."
-                : "⬇ Scarica carosello"}
-            </button>
-          </div>
-
-          <div className="carosello__slide-lista">
-            {carosello.slides.map((slide, i) => {
-              const chiave = `${carosello.id}:${i}`;
-              return (
-                <figure className="carosello__slide" key={chiave}>
-                  {anteprime[chiave] ? (
-                    <img
-                      src={anteprime[chiave]}
-                      alt={`${carosello.etichetta}, immagine ${i + 1}`}
-                    />
-                  ) : (
-                    <div className="carosello__slide-vuota">…</div>
-                  )}
-                  <figcaption>
-                    <span>
-                      {i + 1}/{carosello.slides.length}
-                    </span>
-                    <button
-                      type="button"
-                      className="btn btn--sec btn--piccolo"
-                      onClick={() => scarica(carosello, [i])}
-                      disabled={Boolean(inDownload)}
-                    >
-                      ⬇ PNG
-                    </button>
-                  </figcaption>
-                </figure>
-              );
-            })}
-          </div>
-        </div>
-      ))}
+        {reels.length ? listaImmagini(reels) : nessuno("reel")}
+      </section>
     </div>
   );
 }

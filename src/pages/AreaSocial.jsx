@@ -148,11 +148,12 @@ function AreaSocial() {
         {errore && <p className="alert alert--errore">{errore}</p>}
 
         <section>
-          <h1 className="titolo-pagina">📸 Caroselli Instagram pronti</h1>
+          <h1 className="titolo-pagina">📸 Caroselli e reel Instagram pronti</h1>
           <p className="tenue">
-            Ogni immagine è un quadrato di 1080×1080 px, pronta per un post
-            Instagram. Ogni carosello contiene solo annunci: al massimo 10
-            immagini. Gli annunci già usati non vengono più inseriti.
+            Immagini quadrate di 1080×1080 px per i post e immagini verticali
+            di 1080×1920 px (formato 9:16) per i reel Instagram. Solo annunci:
+            al massimo 10 immagini per carosello, 6 annunci per immagine nei
+            reel. Gli annunci già usati non vengono più inseriti.
           </p>
           {caricamento ? (
             <p className="caricamento">Caricamento annunci...</p>
