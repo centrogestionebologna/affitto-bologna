@@ -84,7 +84,7 @@ function CercaCasa() {
 
   return (
     <PageContainer>
-      <EsploraHero tipo={PROPERTIES} numeroAnnunci={annunci.length} />
+      <EsploraHero tipo={PROPERTIES} />
 
       <div className="tabs" role="tablist">
         <button

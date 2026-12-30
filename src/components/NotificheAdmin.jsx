@@ -1,5 +1,13 @@
 import { useEffect, useState } from "react";
-import { collection, onSnapshot, query, where } from "firebase/firestore";
+import {
+  collection,
+  deleteDoc,
+  doc,
+  onSnapshot,
+  query,
+  where,
+  writeBatch,
+} from "firebase/firestore";
 
 import { auth, db } from "../firebase";
 import useUtente from "../hooks/useUtente";
@@ -77,6 +85,33 @@ function NotificheAdmin() {
     }
   };
 
+  const eliminaNotifica = async (id) => {
+    try {
+      await deleteDoc(doc(db, "notifications", id));
+    } catch (error) {
+      console.error(error);
+      alert("Eliminazione non riuscita, riprova.");
+    }
+  };
+
+  const eliminaTutte = async () => {
+    if (!notifiche.length) return;
+    if (!window.confirm("Eliminare tutte le notifiche admin ricevute?")) return;
+
+    try {
+      for (let i = 0; i < notifiche.length; i += 400) {
+        const batch = writeBatch(db);
+        notifiche
+          .slice(i, i + 400)
+          .forEach((n) => batch.delete(doc(db, "notifications", n.id)));
+        await batch.commit();
+      }
+    } catch (error) {
+      console.error(error);
+      alert("Operazione non riuscita, riprova.");
+    }
+  };
+
   if (!isAdmin) return null;
 
   return (
@@ -120,7 +155,18 @@ function NotificheAdmin() {
       {errore && <p className="alert alert--errore">{errore}</p>}
       {messaggio && <p className="alert alert--ok">{messaggio}</p>}
 
-      <h2 className="sezione__titolo">📥 Ultime notifiche admin ricevute</h2>
+      <div className="notifiche-admin__testa-lista">
+        <h2 className="sezione__titolo">📥 Ultime notifiche admin ricevute</h2>
+        {notifiche.length > 0 && (
+          <button
+            type="button"
+            className="btn btn--pericolo btn--piccolo"
+            onClick={eliminaTutte}
+          >
+            🗑 Elimina tutte
+          </button>
+        )}
+      </div>
       {caricamento ? (
         <p className="caricamento">Caricamento notifiche...</p>
       ) : notifiche.length === 0 ? (
@@ -144,6 +190,15 @@ function NotificheAdmin() {
                     </small>
                   )}
                 </div>
+                <button
+                  type="button"
+                  className="notifica__elimina notifiche-admin__elimina"
+                  onClick={() => eliminaNotifica(n.id)}
+                  aria-label="Elimina notifica"
+                  title="Elimina notifica"
+                >
+                  🗑
+                </button>
               </div>
             );
           })}

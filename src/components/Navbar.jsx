@@ -190,39 +190,20 @@ function Navbar() {
   }
 
   if (!utente) {
+    // Per gli ospiti la barra in basso è la chat bloccata: porta all'accesso.
     return (
-      <nav className="barra-ospite" aria-label="Navigazione per ospiti">
-        <NavLink
-          to="/casa"
-          className={({ isActive }) =>
-            "barra-ospite__voce" + (isActive ? " is-attiva" : "")
-          }
-        >
-          <span className="barra-ospite__icona" aria-hidden="true">
-            🏠
-          </span>
-          <span>Casa</span>
-        </NavLink>
-        <NavLink
-          to="/coinquilini"
-          className={({ isActive }) =>
-            "barra-ospite__voce" + (isActive ? " is-attiva" : "")
-          }
-        >
-          <span className="barra-ospite__icona" aria-hidden="true">
-            👥
-          </span>
-          <span>Coinquilini</span>
-        </NavLink>
+      <nav
+        className="barra-chat-globale barra-chat-globale--ospite"
+        aria-label="Chat per ospiti"
+      >
         <Link
           to="/"
           state={{ motivo: "chat" }}
-          className="barra-ospite__voce barra-ospite__voce--accedi"
+          className="barra-chat-globale__apri barra-chat-globale__apri--bloccata"
+          aria-label="Accedi per scrivere in chat"
         >
-          <span className="barra-ospite__icona" aria-hidden="true">
-            🔑
-          </span>
-          <span>Accedi</span>
+          <span aria-hidden="true">🔒</span>
+          <span>Accedi per scrivere in chat</span>
         </Link>
       </nav>
     );

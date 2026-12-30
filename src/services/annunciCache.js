@@ -12,10 +12,10 @@ const DB_VERSION = 1;
 const VERSIONE_STATO = 2;
 const CHIAVI_VECCHIE = ["affitto_annunci_cache_v1", "affitto_annunci_cache_ospite_v1"];
 
-// Per questo tempo il browser usa la copia locale senza nemmeno chiedere
-// la revisione al Worker. Scaduto il tempo manda la revisione che ha:
-// se il Worker non ha modifiche risponde 304, altrimenti solo le voci cambiate.
-const INTERVALLO_CONTROLLO_MS = 5 * 60 * 1000;
+// Ogni caricamento chiede al Worker la revisione che il browser ha già:
+// se non ci sono modifiche risponde 304, altrimenti solo le voci cambiate.
+// Così un annuncio eliminato sparisce subito da liste, mappa e preferiti.
+const INTERVALLO_CONTROLLO_MS = 0;
 // Se il Worker non risponde in tempo, si usa la copia locale.
 const ATTESA_MASSIMA_MS = 12000;
 

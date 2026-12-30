@@ -63,7 +63,7 @@ function CercaCoinquilini() {
 
   return (
     <PageContainer>
-      <EsploraHero tipo={ROOMMATES} numeroAnnunci={annunci.length} />
+      <EsploraHero tipo={ROOMMATES} />
 
       <div className="tabs" role="tablist">
         <button

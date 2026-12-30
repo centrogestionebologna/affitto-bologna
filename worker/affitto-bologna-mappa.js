@@ -4228,6 +4228,7 @@ async function pulisciMemoriaAnnunci(env) {
   );
 
   let eliminati = 0;
+  const eliminatiExcel = new Map();
   const modificheCache = [];
   for (const doc of ordinati) {
     if (totale <= obiettivo) break;
@@ -4250,6 +4251,12 @@ async function pulisciMemoriaAnnunci(env) {
           errore.message
         );
       }
+      if (doc.source === "excel" && doc.excelKey) {
+        eliminatiExcel.set(
+          String(doc.excelKey),
+          String(doc.excelRowHash || "")
+        );
+      }
       modificheCache.push({
         tipo: doc._tipo,
         id: doc.id,
@@ -4260,6 +4267,23 @@ async function pulisciMemoriaAnnunci(env) {
     } catch (errore) {
       console.warn(
         `Eliminazione annuncio ${doc.id} per memoria non riuscita:`,
+        errore.message
+      );
+    }
+  }
+
+  // Ricorda le righe Excel rimosse per memoria: il prossimo import non le
+  // deve ricreare.
+  if (eliminatiExcel.size > 0) {
+    try {
+      const scaduti = await leggiScadutiExcel(env);
+      for (const [chiave, hash] of eliminatiExcel) {
+        scaduti.set(chiave, hash);
+      }
+      await salvaScadutiExcel(env, scaduti);
+    } catch (errore) {
+      console.warn(
+        "Righe Excel rimosse per memoria non ricordate:",
         errore.message
       );
     }
@@ -5507,6 +5531,23 @@ export default {
             });
           }
           await fsCommit(env, writes);
+          // Se l'annuncio veniva dal foglio Excel, ricorda la riga eliminata:
+          // così il prossimo import non lo ricrea.
+          if (annuncio.source === "excel" && annuncio.excelKey) {
+            try {
+              const scaduti = await leggiScadutiExcel(env);
+              scaduti.set(
+                String(annuncio.excelKey),
+                String(annuncio.excelRowHash || "")
+              );
+              await salvaScadutiExcel(env, scaduti);
+            } catch (errore) {
+              console.warn(
+                "Riga Excel eliminata non ricordata:",
+                errore.message
+              );
+            }
+          }
           await registraModificheCacheAnnunci(
             env,
             [{ tipo: listingType, id: listingId, azione: "delete" }],

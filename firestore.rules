@@ -371,6 +371,8 @@ service cloud.firestore {
       allow update: if signed()
         && resource.data.userId == request.auth.uid
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read']);
+      // Chi riceve una notifica può eliminarla.
+      allow delete: if signed() && resource.data.userId == request.auth.uid;
     }
 
     // Coda delle notifiche push: la scrive chi crea una notifica,

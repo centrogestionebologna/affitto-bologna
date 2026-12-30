@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   collection,
+  deleteDoc,
   doc,
   onSnapshot,
   query,
@@ -110,6 +111,34 @@ function Notifiche() {
     }
   };
 
+  const elimina = async (n) => {
+    try {
+      await deleteDoc(doc(db, "notifications", n.id));
+    } catch (error) {
+      console.error(error);
+      alert("Eliminazione non riuscita, riprova.");
+    }
+  };
+
+  const eliminaTutte = async () => {
+    if (!notifiche.length) return;
+    if (!window.confirm("Eliminare tutte le notifiche ricevute?")) return;
+
+    try {
+      // Un invio alla volta: Firestore accetta al massimo 500 scritture.
+      for (let i = 0; i < notifiche.length; i += 400) {
+        const batch = writeBatch(db);
+        notifiche
+          .slice(i, i + 400)
+          .forEach((n) => batch.delete(doc(db, "notifications", n.id)));
+        await batch.commit();
+      }
+    } catch (error) {
+      console.error(error);
+      alert("Operazione non riuscita, riprova.");
+    }
+  };
+
   const nonLette = notifiche.filter((n) => !n.read).length;
 
   return (
@@ -134,26 +163,34 @@ function Notifiche() {
         </div>
       ) : (
         <>
-          <button
-            type="button"
-            className="btn btn--sec btn--piccolo"
-            onClick={segnaTutte}
-            disabled={!nonLette}
-          >
-            ✔ Segna tutte come lette
-          </button>
+          <div className="notifiche__azioni">
+            <button
+              type="button"
+              className="btn btn--sec btn--piccolo"
+              onClick={segnaTutte}
+              disabled={!nonLette}
+            >
+              ✔ Segna tutte come lette
+            </button>
+            <button
+              type="button"
+              className="btn btn--pericolo btn--piccolo"
+              onClick={eliminaTutte}
+            >
+              🗑 Elimina tutte
+            </button>
+          </div>
 
           <ul className="notifiche">
             {notifiche.map((n) => (
-              <li key={n.id}>
+              <li className="notifica-riga" key={n.id}>
                 <button
                   type="button"
                   className={"notifica" + (n.read ? "" : " notifica--nuova")}
                   onClick={() => apri(n)}
                 >
-<span className="notifica__icona">
-  {iconaNotifica(n)}
-</span>                  <span className="notifica__testo">
+                  <span className="notifica__icona">{iconaNotifica(n)}</span>
+                  <span className="notifica__testo">
                     {n.message}
                     {n.createdAt?.toDate && (
                       <small className="tenue">
@@ -164,6 +201,15 @@ function Notifiche() {
                       </small>
                     )}
                   </span>
+                </button>
+                <button
+                  type="button"
+                  className="notifica__elimina"
+                  onClick={() => elimina(n)}
+                  aria-label="Elimina notifica"
+                  title="Elimina notifica"
+                >
+                  🗑
                 </button>
               </li>
             ))}

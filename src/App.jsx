@@ -96,8 +96,8 @@ function AppAutenticata() {
   );
 }
 
-// Pagina pubblica per gli ospiti: barra in alto con il nome del sito e
-// barra in basso con il menu (Casa, Coinquilini, Accedi).
+// Pagina pubblica per gli ospiti: barra in alto con il nome del sito,
+// Casa e Coinquilini; barra in basso con la chat bloccata.
 function PaginaPubblica({ children }) {
   return (
     <>
@@ -113,7 +113,10 @@ function PaginaPubblica({ children }) {
               "topbar__voce" + (isActive ? " is-attiva" : "")
             }
           >
-            🏠 Case
+            <span className="topbar__voce-icona" aria-hidden="true">
+              🏠
+            </span>{" "}
+            Case
           </NavLink>
           <NavLink
             to="/coinquilini"
@@ -121,7 +124,10 @@ function PaginaPubblica({ children }) {
               "topbar__voce" + (isActive ? " is-attiva" : "")
             }
           >
-            👥 Coinquilini
+            <span className="topbar__voce-icona" aria-hidden="true">
+              👥
+            </span>{" "}
+            Coinquilini
           </NavLink>
         </nav>
         <div className="topbar__destra">

@@ -25,7 +25,6 @@ export function StatoRiga({ a, tipo }) {
         {" | "}
         ID #{a.publicId}
         {a.verified && " | ✅ Verificato"}
-        {a.guest && " | 👤 Ospite"}
       </strong>
 
       {tipo === ROOMMATES && (
@@ -156,7 +155,14 @@ export function ListingInfo({ a, tipo, anteprima = false }) {
         🏠 {cerco ? "Cerco" : "Tipologia"}: {tipologie}
       </p>
 
-      <p className="info__desc">{a.description}</p>
+      <p className="info__desc">
+        {a.description}{" "}
+        <span className="info__attendibilita">
+          Verifica sempre l&apos;attendibilità dell&apos;annuncio e della
+          persona contattata. Affitto Bologna non si assume alcuna
+          responsabilità.
+        </span>
+      </p>
 
       {prezzo}
 

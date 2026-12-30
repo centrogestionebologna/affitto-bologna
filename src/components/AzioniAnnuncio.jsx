@@ -259,8 +259,8 @@ function AzioniAnnuncio({ annuncio, tipo, salvato, onToggleSalva }) {
   // portare subito via dalla pagina.
   if (!utente) {
     return (
-      <div className="azioni-ospite">
-        <div className="azioni-ospite__bottoni">
+      <>
+        <div className="azioni-annuncio__riga">
           <button
             type="button"
             className="btn btn--fav"
@@ -276,16 +276,13 @@ function AzioniAnnuncio({ annuncio, tipo, salvato, onToggleSalva }) {
             🔐 Accedi per contattare
           </button>
         </div>
-        <p className="tenue">
-          Salva, contatti, notifiche e chat sono per gli utenti registrati.
-        </p>
         {avvisoOspite && (
           <AccessoRichiesto
             tipo={avvisoOspite}
             onChiudi={() => setAvvisoOspite(null)}
           />
         )}
-      </div>
+      </>
     );
   }
 
@@ -294,13 +291,9 @@ function AzioniAnnuncio({ annuncio, tipo, salvato, onToggleSalva }) {
 
   if (!esterno && !ospite && annuncio.ownerId === utente.uid) return null;
 
+  // I pulsanti Salva e Segnala restano vicini, uno accanto all'altro.
   return (
     <>
-      <SalvaButton salvato={salvato} onToggle={onToggleSalva} />
-      <p className="tenue">
-        Verifica sempre l&apos;attendibilità dell&apos;annuncio e della persona
-        contattata. Affitto Bologna non si assume alcuna responsabilità.
-      </p>
       {esterno ? (
         <a
           className="btn btn--primario"
@@ -310,21 +303,19 @@ function AzioniAnnuncio({ annuncio, tipo, salvato, onToggleSalva }) {
         >
           🔗 Contatta
         </a>
-      ) : ospite ? (
-        <p className="tenue">
-          👤 Annuncio inserito da un ospite: non è possibile contattarlo
-          dall&apos;app.
-        </p>
       ) : (
-        <ContattaButton annuncio={annuncio} tipo={tipo} />
+        !ospite && <ContattaButton annuncio={annuncio} tipo={tipo} />
       )}
-      <button
-        type="button"
-        className="btn btn--sec"
-        onClick={() => setSegnalaAperto(true)}
-      >
-        🚩 Segnala
-      </button>
+      <div className="azioni-annuncio__riga">
+        <SalvaButton salvato={salvato} onToggle={onToggleSalva} />
+        <button
+          type="button"
+          className="btn btn--sec"
+          onClick={() => setSegnalaAperto(true)}
+        >
+          🚩 Segnala
+        </button>
+      </div>
 
       {segnalaAperto && (
         <SegnalaModal
