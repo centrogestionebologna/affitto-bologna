@@ -285,6 +285,144 @@ function createFirestore(env) {
 }
 
 // ---------------------------------------------------------------------------
+// Ponte chat con il gruppo "AFFITTO BOLOGNA" di Spotted Bologna
+// ---------------------------------------------------------------------------
+const SPOTTED_CHAT_URL =
+  "https://spotted-bologna.centrogestionebologna.workers.dev/?chat=affitto-bologna";
+const SPOTTED_BRIDGE_URL =
+  "https://spotted-bologna-push.centrogestionebologna.workers.dev/affitto-chat/mirror";
+const AFFITTO_WEB_API_KEY = "AIzaSyBY68G0pllARMzZzWYZgwOhbNr2JINwoec";
+const BRIDGE_STATE_PATH = "bridgeState/chatSpotted";
+
+async function verificaTokenAffitto(env, idToken) {
+  const chiave = env.FIREBASE_WEB_API_KEY || AFFITTO_WEB_API_KEY;
+  const risposta = await fetch(
+    `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(chiave)}`,
+    {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ idToken }),
+    }
+  );
+  if (!risposta.ok) return "";
+  const dati = await risposta.json().catch(() => null);
+  return String(dati?.users?.[0]?.localId || "");
+}
+
+function nomeMittenteAffitto(dati) {
+  if (dati?.type === "listing") return "Affitto Bologna";
+  if (dati?.guest === true || !dati?.senderId) return "Ospite";
+  return String(dati?.senderName || "Utente").trim().slice(0, 60) || "Utente";
+}
+
+async function inoltraMessaggioAffittoASpotted(env, payload) {
+  if (!env.AFFITTO_BRIDGE_SECRET) return false;
+  try {
+    const risposta = await fetch(SPOTTED_BRIDGE_URL, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-affitto-bridge-secret": env.AFFITTO_BRIDGE_SECRET,
+      },
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(8000),
+    });
+    const dati = await risposta.json().catch(() => null);
+    return Boolean(risposta.ok && dati?.success !== false);
+  } catch (errore) {
+    console.warn(
+      "Messaggio non inoltrato a Spotted Bologna:",
+      errore?.message || errore
+    );
+    return false;
+  }
+}
+
+async function syncChatAffittoVersoSpotted(env, db) {
+  if (!env.AFFITTO_BRIDGE_SECRET) {
+    return { skipped: "ponte non configurato" };
+  }
+  const nowIso = new Date().toISOString();
+  const state = await db.getDoc(BRIDGE_STATE_PATH);
+  if (!state) {
+    await db.set(BRIDGE_STATE_PATH, {
+      initializedAt: nowIso,
+      lastCreatedAt: nowIso,
+      lastIds: [],
+    });
+    return { initialized: true, messages: 0, mirrored: 0, failed: 0 };
+  }
+
+  const datiStato = state.data || {};
+  let lastCreatedAt = datiStato.lastCreatedAt || nowIso;
+  let lastIds = Array.isArray(datiStato.lastIds) ? [...datiStato.lastIds] : [];
+  const summary = { messages: 0, mirrored: 0, failed: 0 };
+  let processati = 0;
+
+  for (let giro = 0; giro < 5; giro += 1) {
+    const messaggi = await db.query("chatMessages", {
+      where: [["createdAt", ">=", new Date(lastCreatedAt)]],
+      orderBy: [["createdAt", "asc"]],
+      limit: 20,
+    });
+    if (!messaggi.length) break;
+
+    let nuoviInQuestoGiro = 0;
+    let avanzato = false;
+
+    for (const message of messaggi) {
+      if (processati >= 100) break;
+      const dati = message.data || {};
+      const createdAt = dati.createdAt;
+      if (!createdAt) continue;
+      if (createdAt === lastCreatedAt && lastIds.includes(message.id)) continue;
+      if (createdAt < lastCreatedAt) continue;
+
+      if (dati.deleted !== true && dati.origin !== "spotted" && dati.type !== "system") {
+        const testo = String(dati.text || "").trim();
+        const photo = typeof dati.photo === "string" ? dati.photo : "";
+        if (testo || photo) {
+          const ok = await inoltraMessaggioAffittoASpotted(env, {
+            id: message.id,
+            text: (testo || "📷 Foto").slice(0, 1000),
+            senderId: String(dati.senderId || ""),
+            senderName: nomeMittenteAffitto(dati),
+            createdAt,
+            photo,
+          });
+          if (ok) summary.mirrored += 1;
+          else summary.failed += 1;
+        }
+      }
+
+      summary.messages += 1;
+      processati += 1;
+      nuoviInQuestoGiro += 1;
+
+      if (createdAt > lastCreatedAt) {
+        lastCreatedAt = createdAt;
+        lastIds = [message.id];
+        avanzato = true;
+      } else if (!lastIds.includes(message.id)) {
+        lastIds.push(message.id);
+        avanzato = true;
+      }
+    }
+
+    await db.set(BRIDGE_STATE_PATH, {
+      updatedAt: nowIso,
+      lastCreatedAt,
+      lastIds: lastIds.slice(-50),
+    });
+
+    if (messaggi.length < 20) break;
+    if (nuoviInQuestoGiro === 0 || !avanzato) break;
+  }
+
+  return summary;
+}
+
+// ---------------------------------------------------------------------------
 // Web Push (RFC 8291 aes128gcm + VAPID RFC 8292) con WebCrypto
 // ---------------------------------------------------------------------------
 const encoder = new TextEncoder();
@@ -879,7 +1017,14 @@ async function run(env) {
     console.error("Notifiche chat non inviate", error.stack || error.message);
     chat = { error: error.message };
   }
-  return { ...queue, chat };
+  let bridge = null;
+  try {
+    bridge = await syncChatAffittoVersoSpotted(env, db);
+  } catch (error) {
+    console.error("Ponte chat non eseguito", error.stack || error.message);
+    bridge = { error: error.message };
+  }
+  return { ...queue, chat, bridge };
 }
 
 export default {
@@ -894,6 +1039,165 @@ export default {
 
   async fetch(request, env) {
     const url = new URL(request.url);
+    const corsPonte = {
+      "Access-Control-Allow-Origin": "*",
+      "Access-Control-Allow-Headers": "content-type, authorization, x-affitto-bridge-secret",
+      "Access-Control-Allow-Methods": "POST, OPTIONS",
+    };
+
+    if (url.pathname === "/bridge/da-spotted") {
+      if (request.method === "OPTIONS") {
+        return new Response(null, { status: 204, headers: corsPonte });
+      }
+      if (request.method !== "POST") {
+        return Response.json(
+          { ok: false, error: "Metodo non consentito" },
+          { status: 405, headers: corsPonte }
+        );
+      }
+      const chiave = request.headers.get("x-affitto-bridge-secret") || "";
+      if (!env.AFFITTO_BRIDGE_SECRET || chiave !== env.AFFITTO_BRIDGE_SECRET) {
+        return Response.json(
+          { ok: false, error: "Non autorizzato" },
+          { status: 401, headers: corsPonte }
+        );
+      }
+      try {
+        const body = await request.json().catch(() => null);
+        const id = String(body?.id || "").trim();
+        const testo = String(body?.text || "").trim().slice(0, 1000);
+        const senderId = String(body?.userId || "").trim().slice(0, 80);
+        const senderName =
+          String(body?.nickname || "Utente Spotted").trim().slice(0, 60) ||
+          "Utente Spotted";
+        const photoGrezza = String(body?.photo || "");
+        const photo =
+          /^data:image\/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(photoGrezza) &&
+          photoGrezza.length <= 700000
+            ? photoGrezza
+            : "";
+        if (!/^[A-Za-z0-9_-]{1,80}$/.test(id) || (!testo && !photo)) {
+          return Response.json(
+            { ok: false, error: "Messaggio non valido" },
+            { status: 400, headers: corsPonte }
+          );
+        }
+        const dataCreazione = new Date(String(body?.createdAt || ""));
+        const createdAt = Number.isNaN(dataCreazione.getTime())
+          ? new Date()
+          : dataCreazione;
+        const docId = `sp-${id}`;
+        const db = createFirestore(env);
+        const esistente = await db.getDoc(`chatMessages/${docId}`);
+        if (esistente) {
+          return Response.json(
+            { ok: true, duplicate: true, id: docId },
+            { headers: corsPonte }
+          );
+        }
+        const dati = {
+          type: "user",
+          text: testo || "📷 Foto",
+          senderId: `spotted:${senderId || "ospite"}`,
+          senderName,
+          senderRole: "user",
+          guest: false,
+          hasContact: false,
+          hasLink: false,
+          origin: "spotted",
+          originMessageId: id,
+          originUrl: SPOTTED_CHAT_URL,
+          createdAt,
+        };
+        if (photo) dati.photo = photo;
+        await db.set(`chatMessages/${docId}`, dati);
+        return Response.json({ ok: true, id: docId }, { headers: corsPonte });
+      } catch (error) {
+        console.error("Ponte da Spotted non riuscito", error.stack || error.message);
+        return Response.json(
+          { ok: false, error: error.message || "Errore interno" },
+          { status: 500, headers: corsPonte }
+        );
+      }
+    }
+
+    if (url.pathname === "/bridge/invia-spotted") {
+      if (request.method === "OPTIONS") {
+        return new Response(null, { status: 204, headers: corsPonte });
+      }
+      if (request.method !== "POST") {
+        return Response.json(
+          { ok: false, error: "Metodo non consentito" },
+          { status: 405, headers: corsPonte }
+        );
+      }
+      const auth = request.headers.get("authorization") || "";
+      const idToken = auth.startsWith("Bearer ") ? auth.slice(7).trim() : "";
+      if (!idToken) {
+        return Response.json(
+          { ok: false, error: "Accedi per inviare in chat." },
+          { status: 401, headers: corsPonte }
+        );
+      }
+      try {
+        const uid = await verificaTokenAffitto(env, idToken);
+        if (!uid) {
+          return Response.json(
+            { ok: false, error: "Sessione non valida." },
+            { status: 401, headers: corsPonte }
+          );
+        }
+        const body = await request.json().catch(() => null);
+        const messageId = String(body?.messageId || "").trim();
+        if (!/^[A-Za-z0-9_-]{1,80}$/.test(messageId)) {
+          return Response.json(
+            { ok: false, error: "Messaggio non valido." },
+            { status: 400, headers: corsPonte }
+          );
+        }
+        const db = createFirestore(env);
+        const documento = await db.getDoc(`chatMessages/${messageId}`);
+        if (!documento) {
+          return Response.json(
+            { ok: false, error: "Messaggio non trovato." },
+            { status: 404, headers: corsPonte }
+          );
+        }
+        const dati = documento.data || {};
+        if (dati.deleted === true || dati.origin === "spotted") {
+          return Response.json({ ok: true, ignored: true }, { headers: corsPonte });
+        }
+        if (String(dati.senderId || "") !== uid) {
+          return Response.json(
+            { ok: false, error: "Messaggio non tuo." },
+            { status: 403, headers: corsPonte }
+          );
+        }
+        const testo = String(dati.text || "").trim();
+        const photo = typeof dati.photo === "string" ? dati.photo : "";
+        if (!testo && !photo) {
+          return Response.json({ ok: true, ignored: true }, { headers: corsPonte });
+        }
+        const ok = await inoltraMessaggioAffittoASpotted(env, {
+          id: messageId,
+          text: (testo || "📷 Foto").slice(0, 1000),
+          senderId: uid,
+          senderName: nomeMittenteAffitto(dati),
+          createdAt: dati.createdAt || new Date().toISOString(),
+          photo,
+        });
+        return Response.json(
+          ok ? { ok: true } : { ok: false, error: "Copia non riuscita." },
+          { status: ok ? 200 : 502, headers: corsPonte }
+        );
+      } catch (error) {
+        console.error("Ponte verso Spotted non riuscito", error.stack || error.message);
+        return Response.json(
+          { ok: false, error: error.message || "Errore interno" },
+          { status: 500, headers: corsPonte }
+        );
+      }
+    }
 
     if (url.pathname === "/accesso-speciale") {
       const cors = {

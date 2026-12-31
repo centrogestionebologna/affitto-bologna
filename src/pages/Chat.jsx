@@ -20,9 +20,13 @@ import {
 import { auth, db } from "../firebase";
 import useUtente from "../hooks/useUtente";
 import { registraAccesso } from "../services/statistiche";
-import { archiviaEdEliminaMessaggio } from "../services/chat";
+import {
+  archiviaEdEliminaMessaggio,
+  inviaMessaggioASpotted,
+} from "../services/chat";
 import { pubblicaAnnuncioDaMessaggio } from "../services/sincronia";
 import { inviaNotificaAdmin } from "../services/notificheAdmin";
+import { SPOTTED_CHAT_URL } from "../utils/chatBridge";
 import { ricordaAnnuncioOspiteLocale } from "../services/ospiti";
 import {
   caricaAnnunci,
@@ -323,6 +327,9 @@ const [indiceFissato, setIndiceFissato] = useState(0);
     setErrore("");
     staInFondo.current = true;
 
+    const testoOriginale = testo;
+    setTesto("");
+
     const { testo: testoMascherato, contatti, links } = mascheraContatti(t);
     const messaggioRef = doc(collection(db, "chatMessages"));
     const batch = writeBatch(db);
@@ -361,9 +368,9 @@ const [indiceFissato, setIndiceFissato] = useState(0);
 
     try {
       await batch.commit();
-      setTesto("");
 
       if (utente) {
+        inviaMessaggioASpotted(messaggioRef.id);
         inviaNotificaAdmin(
           "messaggioChat",
           `${nomeMio}: ${testoMascherato.slice(0, 140)}`,
@@ -397,6 +404,7 @@ const [indiceFissato, setIndiceFissato] = useState(0);
         });
     } catch (error) {
       console.error(error);
+      setTesto((valore) => valore || testoOriginale);
       setErrore(
         error.code === "permission-denied"
           ? "Non è possibile scrivere in chat in questo momento."
@@ -995,7 +1003,8 @@ useEffect(() => {
           const mio = Boolean(uid) && m.senderId === uid;
           const testoMessaggio = mascheraLink(m.text || "");
           const haLink =
-            m.hasLink === true || trovaLink(m.text || "").length > 0;
+            m.origin !== "spotted" &&
+            (m.hasLink === true || trovaLink(m.text || "").length > 0);
 
           return (
 <div
@@ -1031,7 +1040,31 @@ useEffect(() => {
                       )}
                     </span>
                   ))}
-                <span className="msg__testo">{testoMessaggio}</span>
+                {m.photo && (
+                  <img
+                    className="msg__foto"
+                    src={m.photo}
+                    alt="Foto condivisa"
+                    loading="lazy"
+                  />
+                )}
+                {(!m.photo || m.text !== "📷 Foto") && (
+                  <span className="msg__testo">{testoMessaggio}</span>
+                )}
+
+                {m.origin === "spotted" && (
+                  <span className="msg__contatto">
+                    <a
+                      className="msg__contatta"
+                      href={SPOTTED_CHAT_URL}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      title="Apri la chat su Spotted Bologna"
+                    >
+                      CONTATTA
+                    </a>
+                  </span>
+                )}
 
                 {haLink && (
                   <span className="msg__contatto">

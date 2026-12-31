@@ -1211,6 +1211,15 @@ textarea:focus {
   overflow-wrap: anywhere;
 }
 
+.msg__foto {
+  display: block;
+  max-width: 100%;
+  max-height: 320px;
+  border-radius: 10px;
+  margin: 4px 0;
+  object-fit: cover;
+}
+
 .msg__ora {
   display: block;
   margin-top: 1px;
@@ -2612,6 +2621,8 @@ button.menu-navigazione__voce {
   font: 700 0.7rem var(--font-testo);
   letter-spacing: 0.03em;
   cursor: pointer;
+  text-decoration: none;
+  display: inline-block;
 }
 
 .msg__contatta:hover:not(:disabled) {

@@ -9,6 +9,30 @@ import {
 import { auth, db } from "../firebase";
 import { eliminaAnnuncioConChat } from "./sincronia";
 
+const PUSH_URL = "https://affitto-bologna-push.centrogestionebologna.workers.dev";
+
+// Copia subito su Spotted il messaggio appena scritto in chat.
+export async function inviaMessaggioASpotted(messageId) {
+  const utente = auth.currentUser;
+  if (!utente) return false;
+
+  try {
+    const idToken = await utente.getIdToken();
+    const risposta = await fetch(`${PUSH_URL}/bridge/invia-spotted`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${idToken}`,
+      },
+      body: JSON.stringify({ messageId }),
+    });
+    return risposta.ok;
+  } catch (error) {
+    console.warn("Messaggio non inoltrato a Spotted Bologna:", error.message);
+    return false;
+  }
+}
+
 // Copia il messaggio nella lista dei messaggi eliminati (visibile solo agli
 // admin) e poi lo toglie dalla chat. Se il messaggio è collegato a un annuncio,
 // elimina anche l'annuncio e toglie dalla chat i messaggi collegati.

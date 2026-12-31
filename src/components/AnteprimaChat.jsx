@@ -15,6 +15,7 @@ import {
   messaggioAnnuncio,
   testoAnnuncioChat,
 } from "../utils/helpers";
+import { SPOTTED_CHAT_URL } from "../utils/chatBridge";
 
 const COLORI = ["#1f7a8c", "#7b4fa3", "#2d7d46", "#b0356a", "#3a5fb0", "#a0701a"];
 
@@ -91,6 +92,8 @@ function leggiMessaggio(documento) {
     listingId: x.listingId || "",
     listingType: x.listingType || "properties",
     listingTitle: x.listingTitle || "",
+    origin: x.origin || "",
+    photo: x.photo || "",
     deleted: x.deleted === true,
     data: x.createdAt?.toDate ? x.createdAt.toDate() : new Date(),
   };
@@ -300,7 +303,27 @@ function AnteprimaChat({
                         )}
                       </span>
                     )}
-                    <span className="msg__testo">{m.text}</span>
+                    {m.photo && (
+                      <img
+                        className="msg__foto"
+                        src={m.photo}
+                        alt="Foto condivisa"
+                        loading="lazy"
+                      />
+                    )}
+                    {(!m.photo || m.text !== "📷 Foto") && (
+                      <span className="msg__testo">{m.text}</span>
+                    )}
+                    {m.origin === "spotted" && (
+                      <a
+                        className="msg__contatta"
+                        href={SPOTTED_CHAT_URL}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                      >
+                        CONTATTA
+                      </a>
+                    )}
                     <span className="msg__ora">{ora(m.data)}</span>
                   </div>
                 </div>

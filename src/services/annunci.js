@@ -17,6 +17,7 @@ import {
 import { auth, db } from "../firebase";
 import { inviaNotificaPush } from "./push";
 import { inviaNotificaAdmin } from "./notificheAdmin";
+import { inviaMessaggioASpotted } from "./chat";
 import {
   abbreviaNomeCompleto,
   nomePubblico,
@@ -116,7 +117,7 @@ export async function notificaModificaAnnuncio(listingId, tipo, titolo) {
 export async function pubblicaInChat(annuncio, tipo, evento) {
   try {
     // Messaggio del sistema: in chat non compare il nome di chi pubblica.
-    await addDoc(collection(db, "chatMessages"), {
+    const messaggio = await addDoc(collection(db, "chatMessages"), {
       type: "listing",
       event: evento,
       text: riepilogoChat(annuncio, tipo),
@@ -126,6 +127,7 @@ export async function pubblicaInChat(annuncio, tipo, evento) {
       senderId: auth.currentUser.uid,
       createdAt: serverTimestamp(),
     });
+    if (messaggio?.id) inviaMessaggioASpotted(messaggio.id);
   } catch (error) {
     console.error("Messaggio in chat non creato", error);
   }
