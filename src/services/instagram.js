@@ -216,8 +216,6 @@ function costruisciImmagini(annunci, esclusi, opzioni) {
           formato,
           titolo: `${gruppo.riga1} ${gruppo.riga2}`,
           annunci: blocco.slice(i, i + annunciPerSlide).map(datiAnnuncio),
-          numero: slides.length + 1,
-          totale: Math.ceil(blocco.length / annunciPerSlide),
         });
       }
 
@@ -404,15 +402,6 @@ function disegnaCopertina(ctx, slide, risorse) {
   // Logo in alto a sinistra.
   disegnaLogo(ctx, risorse.logo, 72, 64, 300, 232);
 
-  // Numero dell'immagine in alto a destra.
-  ctx.save();
-  ctx.font = `600 28px ${FONT_TESTO}`;
-  ctx.fillStyle = "rgba(255, 255, 255, 0.8)";
-  ctx.textAlign = "right";
-  ctx.textBaseline = "middle";
-  ctx.fillText(`${slide.numero}/${slide.totale}`, 1008, 104, 220);
-  ctx.restore();
-
   // Titolo grande su due righe.
   ctx.save();
   ctx.fillStyle = COLORI.crema;
@@ -577,7 +566,7 @@ function disegnaSlideAnnunci(ctx, slide, risorse) {
   ctx.fillStyle = COLORI.crema;
   ctx.fillRect(0, 0, 1080, 1080);
 
-  // Intestazione: logo, titolo del carosello, numero immagine.
+  // Intestazione: logo e titolo del carosello.
   disegnaLogo(ctx, risorse.logo, 60, 44, 168, 126);
 
   ctx.save();
@@ -589,19 +578,6 @@ function disegnaSlideAnnunci(ctx, slide, risorse) {
   ctx.fillStyle = COLORI.tenue;
   ctx.font = `500 26px ${FONT_TESTO}`;
   ctx.fillText("Annunci a Bologna", 252, 136);
-  ctx.restore();
-
-  ctx.save();
-  ctx.font = `700 28px ${FONT_TESTO}`;
-  const etichetta = `${slide.numero}/${slide.totale}`;
-  const larghezza = Math.ceil(ctx.measureText(etichetta).width) + 44;
-  rettangoloArrotondato(ctx, 1020 - larghezza, 72, larghezza, 56, 28);
-  ctx.fillStyle = COLORI.verde;
-  ctx.fill();
-  ctx.fillStyle = COLORI.bianco;
-  ctx.textAlign = "center";
-  ctx.textBaseline = "middle";
-  ctx.fillText(etichetta, 1020 - larghezza / 2, 101);
   ctx.restore();
 
   // Schede degli annunci.
@@ -639,7 +615,7 @@ function disegnaReel(ctx, slide, risorse) {
   ctx.fillStyle = COLORI.crema;
   ctx.fillRect(0, 0, LATO_IMMAGINE, ALTEZZA_REEL);
 
-  // Intestazione: logo, titolo del reel, numero immagine.
+  // Intestazione: logo e titolo del reel.
   disegnaLogo(ctx, risorse.logo, 60, 56, 168, 126);
 
   ctx.save();
@@ -651,19 +627,6 @@ function disegnaReel(ctx, slide, risorse) {
   ctx.fillStyle = COLORI.tenue;
   ctx.font = `500 27px ${FONT_TESTO}`;
   ctx.fillText("Annunci a Bologna · Reel", 252, 152);
-  ctx.restore();
-
-  ctx.save();
-  ctx.font = `700 28px ${FONT_TESTO}`;
-  const etichetta = `${slide.numero}/${slide.totale}`;
-  const larghezza = Math.ceil(ctx.measureText(etichetta).width) + 44;
-  rettangoloArrotondato(ctx, 1020 - larghezza, 84, larghezza, 56, 28);
-  ctx.fillStyle = COLORI.verde;
-  ctx.fill();
-  ctx.fillStyle = COLORI.bianco;
-  ctx.textAlign = "center";
-  ctx.textBaseline = "middle";
-  ctx.fillText(etichetta, 1020 - larghezza / 2, 113);
   ctx.restore();
 
   // Schede degli annunci: sei per immagine verticale.
