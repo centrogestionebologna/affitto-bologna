@@ -326,15 +326,28 @@ function Impostazioni() {
 }
 
 /* ---------- Utenti ---------- */
+const numeroLimite = (valore) => {
+  const n = Math.floor(Number(valore));
+  return Number.isFinite(n) && n > 0 ? n : 0;
+};
+
+const dataOraUso = (valore) => {
+  if (!valore) return "—";
+  const d = valore?.toDate ? valore.toDate() : new Date(valore);
+  return Number.isNaN(d.getTime())
+    ? "—"
+    : d.toLocaleString("it-IT", { dateStyle: "short", timeStyle: "short" });
+};
+
 function AIAdmin() {
   const WORKER_MAPPA =
     import.meta.env.VITE_MAPPA_WORKER_URL ||
     "https://affitto-bologna-mappa.centrogestionebologna.workers.dev";
 
   const [config, setConfig] = useState({
-    autoFallback: true,
-    gemini: { enabled: false, apiKey: "", model: "gemini-3.1-flash-lite" },
-    groq: { enabled: false, apiKey: "", model: "openai/gpt-oss-120b" },
+    gemini: { apiKey: "", model: "gemini-3.1-flash-lite" },
+    groq: { apiKey: "", model: "openai/gpt-oss-120b" },
+    limiti: { cloudflare: 0, gemini: 0, groq: 0 },
   });
   const [caricamento, setCaricamento] = useState(true);
   const [salvataggio, setSalvataggio] = useState(false);
@@ -343,40 +356,89 @@ function AIAdmin() {
   const [testGemini, setTestGemini] = useState("");
   const [testGroq, setTestGroq] = useState("");
   const [testInCorso, setTestInCorso] = useState("");
+  const [usoAI, setUsoAI] = useState(null);
+  const [caricamentoUso, setCaricamentoUso] = useState(true);
+  const [erroreUso, setErroreUso] = useState("");
+
+  const caricaUso = useCallback(async () => {
+    try {
+      const utente = auth.currentUser;
+      if (!utente) throw new Error("Devi accedere come amministratore.");
+      const token = await utente.getIdToken();
+      const risposta = await fetch(`${WORKER_MAPPA}/api/ai/uso`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const dati = await risposta.json().catch(() => null);
+      if (!risposta.ok || !dati?.ok) {
+        throw new Error(dati?.error || "Consumi AI non disponibili.");
+      }
+      setUsoAI(dati);
+      setErroreUso("");
+    } catch (error) {
+      console.error(error);
+      setErroreUso(error.message || "Consumi AI non disponibili.");
+    } finally {
+      setCaricamentoUso(false);
+    }
+  }, [WORKER_MAPPA]);
+
+  const aggiornaUso = () => {
+    setCaricamentoUso(true);
+    caricaUso();
+  };
 
   useEffect(() => {
+    let annullato = false;
+
     getDoc(doc(db, "settings", "ai"))
       .then((snap) => {
-        if (snap.exists()) {
-          const dati = snap.data();
-          setConfig((p) => ({
-            ...p,
-            autoFallback: dati.autoFallback !== false,
-            gemini: {
-              enabled: dati.gemini?.enabled === true,
-              apiKey: dati.gemini?.apiKey || "",
-              model: dati.gemini?.model || p.gemini.model,
-            },
-            groq: {
-              enabled: dati.groq?.enabled === true,
-              apiKey: dati.groq?.apiKey || "",
-              model: dati.groq?.model || p.groq.model,
-            },
-          }));
-        }
+        if (annullato || !snap.exists()) return;
+        const dati = snap.data();
+        setConfig((p) => ({
+          ...p,
+          gemini: {
+            apiKey: dati.gemini?.apiKey || "",
+            model: dati.gemini?.model || p.gemini.model,
+          },
+          groq: {
+            apiKey: dati.groq?.apiKey || "",
+            model: dati.groq?.model || p.groq.model,
+          },
+          limiti: {
+            cloudflare: numeroLimite(dati.limiti?.cloudflare),
+            gemini: numeroLimite(dati.limiti?.gemini),
+            groq: numeroLimite(dati.limiti?.groq),
+          },
+        }));
       })
       .catch((error) => {
         console.error(error);
-        setErrore("Impossibile caricare le impostazioni AI.");
+        if (!annullato) setErrore("Impossibile caricare le impostazioni AI.");
       })
-      .finally(() => setCaricamento(false));
-  }, []);
+      .finally(() => {
+        if (!annullato) setCaricamento(false);
+      });
+
+    Promise.resolve().then(caricaUso);
+
+    return () => {
+      annullato = true;
+    };
+  }, [caricaUso]);
 
   const aggiorna = (provider, campo, valore) =>
     setConfig((p) => ({
       ...p,
       [provider]: { ...p[provider], [campo]: valore },
     }));
+
+  const aggiornaLimite = (provider, valore) => {
+    const n = Math.max(0, Math.floor(Number(valore) || 0));
+    setConfig((p) => ({
+      ...p,
+      limiti: { ...p.limiti, [provider]: n },
+    }));
+  };
 
   const salva = async () => {
     setSalvataggio(true);
@@ -386,14 +448,15 @@ function AIAdmin() {
       await setDoc(
         doc(db, "settings", "ai"),
         {
-          autoFallback: config.autoFallback,
           gemini: config.gemini,
           groq: config.groq,
+          limiti: config.limiti,
           updatedAt: serverTimestamp(),
         },
         { merge: true }
       );
       setMessaggio("Impostazioni AI salvate.");
+      caricaUso();
     } catch (error) {
       console.error(error);
       setErrore("Salvataggio non riuscito.");
@@ -436,39 +499,182 @@ function AIAdmin() {
     }
   };
 
+  const uso = usoAI?.uso;
+  const cloudflare = usoAI?.cloudflare || {};
+  const limiti = usoAI?.limiti || config.limiti;
+  const cloudflareBloccato = Boolean(
+    cloudflare.esaurito || cloudflare.limiteRaggiunto
+  );
+
+  const statoUso = (chiave) => {
+    const dati = uso?.[chiave] || {};
+    const limite = limiti?.[chiave] || 0;
+    const limiteRaggiunto =
+      limite > 0 && Number(dati.chiamate || 0) >= limite;
+
+    if (chiave === "cloudflare") {
+      if (!cloudflare.disponibile) {
+        return { testo: "Non configurato", allarme: false };
+      }
+      if (cloudflare.esaurito) return { testo: "🔴 Esaurito oggi", allarme: true };
+      if (limiteRaggiunto) return { testo: "🟠 Limite raggiunto", allarme: true };
+      return { testo: "🟢 Attivo", allarme: false };
+    }
+
+    const configurata = Boolean(config[chiave].apiKey.trim());
+    if (!configurata) return { testo: "Non configurata", allarme: false };
+    if (limiteRaggiunto) return { testo: "🟠 Limite raggiunto", allarme: true };
+    return {
+      testo: cloudflareBloccato
+        ? "🟢 In uso come riserva"
+        : "🟢 Pronta come riserva",
+      allarme: false,
+    };
+  };
+
   return (
     <Stato caricamento={caricamento} errore="">
       <div className="scheda">
         <h3>🤖 Provider AI</h3>
         <p className="tenue">
-          Cloudflare Workers AI è sempre attivo come provider principale. Qui
-          puoi collegare Google Gemini e Groq come provider di riserva: se il
-          primo non funziona, il sistema passa automaticamente al successivo e,
-          in ultima istanza, usa l'estrazione di riserva senza AI.
+          Cloudflare Workers AI è il provider principale. Gemini e Groq sono
+          riserve automatiche: basta salvare la chiave API. Si attivano da sole
+          se Cloudflare si esaurisce o non risponde e restano in uso finché
+          serve, fino al giorno successivo (00:00 UTC), quando Cloudflare torna
+          automaticamente il primo provider.
         </p>
 
-        <label className="check">
-          <input
-            type="checkbox"
-            checked={config.autoFallback}
-            onChange={(e) =>
-              setConfig((p) => ({ ...p, autoFallback: e.target.checked }))
-            }
-          />
-          Risoluzione automatica dei problemi (fallback tra provider e parser di
-          riserva)
-        </label>
+        <div className="blocco">
+          <h4>📊 Consumi e limiti di oggi</h4>
+          {caricamentoUso ? (
+            <p className="caricamento">Caricamento consumi...</p>
+          ) : erroreUso ? (
+            <p className="alert alert--errore">{erroreUso}</p>
+          ) : usoAI ? (
+            <>
+              <p className="tenue">
+                Giorno {usoAI.giorno} · aggiornato{" "}
+                {dataOraUso(usoAI.aggiornatoAt || usoAI.adesso)}
+              </p>
+
+              {cloudflare.esaurito && (
+                <p className="alert alert--errore">
+                  🔴 Cloudflare Workers AI ha esaurito la quota di oggi
+                  {uso?.cloudflare?.ultimoErrore
+                    ? `: ${uso.cloudflare.ultimoErrore}`
+                    : ""}
+                  . Le riserve con chiave API sono attive fino a domani (00:00
+                  UTC).
+                </p>
+              )}
+              {!cloudflare.esaurito && cloudflare.limiteRaggiunto && (
+                <p className="alert alert--errore">
+                  🟠 Limite giornaliero di Cloudflare raggiunto (
+                  {numero(limiti.cloudflare)} chiamate). Le riserve con chiave
+                  API sono attive fino a domani (00:00 UTC).
+                </p>
+              )}
+
+              <div className="ai-consumi">
+                {[
+                  {
+                    chiave: "cloudflare",
+                    nome: "☁️ Cloudflare Workers AI",
+                    nota: `Quota gratuita: ${numero(cloudflare.quotaNeuroniGiorno)} neurons al giorno · reset ${cloudflare.reset || "00:00 UTC"}`,
+                  },
+                  {
+                    chiave: "gemini",
+                    nome: "✨ Google Gemini",
+                    nota: "Riserva automatica se c'è la chiave API",
+                  },
+                  {
+                    chiave: "groq",
+                    nome: "⚡ Groq",
+                    nota: "Riserva automatica se c'è la chiave API",
+                  },
+                ].map(({ chiave, nome, nota }) => {
+                  const dati = uso?.[chiave] || {};
+                  const limite = limiti?.[chiave] || 0;
+                  const stato = statoUso(chiave);
+                  return (
+                    <div
+                      className={
+                        "ai-consumi__voce" +
+                        (stato.allarme ? " ai-consumi__voce--esaurito" : "")
+                      }
+                      key={chiave}
+                    >
+                      <strong>{nome}</strong>
+                      <p className="tenue">{nota}</p>
+                      <p>
+                        <strong>{stato.testo}</strong>
+                      </p>
+                      <p>
+                        Chiamate oggi: <strong>{numero(dati.chiamate)}</strong>
+                        {limite > 0
+                          ? ` / ${numero(limite)}`
+                          : " (nessun limite)"}
+                      </p>
+                      <p>
+                        Token stimati: {numero(dati.token)} · Errori:{" "}
+                        {numero(dati.errori)}
+                      </p>
+                    </div>
+                  );
+                })}
+              </div>
+
+              <p className="tenue">
+                Sostituzioni con le riserve oggi:{" "}
+                <strong>{numero(uso?.sostituzioni)}</strong>
+              </p>
+            </>
+          ) : null}
+
+          <div className="form-azioni">
+            <button
+              type="button"
+              className="btn btn--sec btn--piccolo"
+              onClick={aggiornaUso}
+              disabled={caricamentoUso}
+            >
+              {caricamentoUso ? "Aggiornamento..." : "Aggiorna consumi"}
+            </button>
+          </div>
+        </div>
+
+        <div className="blocco">
+          <h4>☁️ Cloudflare Workers AI</h4>
+          <p className="tenue">
+            Primo provider, sempre attivo. La quota gratuita è di 10.000 neurons
+            al giorno, con reset alle 00:00 UTC. Se finisce, le riserve con
+            chiave API si attivano da sole fino al giorno successivo.
+          </p>
+          <div className="campo">
+            <label htmlFor="limite-cloudflare">
+              Limite chiamate al giorno (0 = nessun limite)
+            </label>
+            <input
+              id="limite-cloudflare"
+              type="number"
+              min="0"
+              step="1"
+              inputMode="numeric"
+              value={config.limiti.cloudflare || ""}
+              placeholder="Nessun limite"
+              onChange={(e) =>
+                aggiornaLimite("cloudflare", e.target.value)
+              }
+            />
+          </div>
+        </div>
 
         <div className="blocco">
           <h4>Google Gemini</h4>
-          <label className="check">
-            <input
-              type="checkbox"
-              checked={config.gemini.enabled}
-              onChange={(e) => aggiorna("gemini", "enabled", e.target.checked)}
-            />
-            Abilitato
-          </label>
+          <p className="tenue">
+            Con una chiave API salvata diventa una riserva automatica: si attiva
+            se Cloudflare si esaurisce o non risponde.
+          </p>
           <div className="campo">
             <label htmlFor="gemini-key">Chiave API</label>
             <input
@@ -491,6 +697,21 @@ function AIAdmin() {
               <option value="gemini-2.5-flash">gemini-2.5-flash</option>
             </select>
           </div>
+          <div className="campo">
+            <label htmlFor="limite-gemini">
+              Limite chiamate al giorno (0 = nessun limite)
+            </label>
+            <input
+              id="limite-gemini"
+              type="number"
+              min="0"
+              step="1"
+              inputMode="numeric"
+              value={config.limiti.gemini || ""}
+              placeholder="Nessun limite"
+              onChange={(e) => aggiornaLimite("gemini", e.target.value)}
+            />
+          </div>
           <div className="form-azioni">
             <button
               type="button"
@@ -506,14 +727,10 @@ function AIAdmin() {
 
         <div className="blocco">
           <h4>Groq</h4>
-          <label className="check">
-            <input
-              type="checkbox"
-              checked={config.groq.enabled}
-              onChange={(e) => aggiorna("groq", "enabled", e.target.checked)}
-            />
-            Abilitato
-          </label>
+          <p className="tenue">
+            Con una chiave API salvata diventa una riserva automatica: si attiva
+            se Cloudflare si esaurisce o non risponde.
+          </p>
           <div className="campo">
             <label htmlFor="groq-key">Chiave API</label>
             <input
@@ -535,6 +752,21 @@ function AIAdmin() {
               <option value="openai/gpt-oss-20b">openai/gpt-oss-20b</option>
               <option value="qwen/qwen3.8-27b">qwen/qwen3.8-27b</option>
             </select>
+          </div>
+          <div className="campo">
+            <label htmlFor="limite-groq">
+              Limite chiamate al giorno (0 = nessun limite)
+            </label>
+            <input
+              id="limite-groq"
+              type="number"
+              min="0"
+              step="1"
+              inputMode="numeric"
+              value={config.limiti.groq || ""}
+              placeholder="Nessun limite"
+              onChange={(e) => aggiornaLimite("groq", e.target.value)}
+            />
           </div>
           <div className="form-azioni">
             <button

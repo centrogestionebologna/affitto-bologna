@@ -1389,9 +1389,9 @@ function estraiAnnuncioChatDeterministico(testoGrezzo) {
 // ---------------------------------------------------------------------------
 let cacheImpostazioniAI = { ts: 0, dati: null };
 
-async function caricaImpostazioniAI(env) {
+async function caricaImpostazioniAI(env, forza = false) {
   const adesso = Date.now();
-  if (cacheImpostazioniAI.dati && adesso - cacheImpostazioniAI.ts < 60000) {
+  if (!forza && cacheImpostazioniAI.dati && adesso - cacheImpostazioniAI.ts < 60000) {
     return cacheImpostazioniAI.dati;
   }
   try {
@@ -1407,11 +1407,157 @@ async function caricaImpostazioniAI(env) {
 function configProviderAI(impostazioni, nome, modelloDefault) {
   const grezzo = impostazioni?.[nome];
   const c = grezzo && typeof grezzo === "object" ? grezzo : {};
+  const apiKey = String(c.apiKey || "").trim();
   return {
-    abilitato: c.enabled === true,
-    apiKey: String(c.apiKey || "").trim(),
+    // Una chiave API salvata rende il provider una riserva automatica.
+    abilitato: Boolean(apiKey),
+    apiKey,
     modello: String(c.model || modelloDefault).trim() || modelloDefault,
   };
+}
+
+// ---------------------------------------------------------------------------
+// Consumi e limiti giornalieri dell'AI (azzerati alle 00:00 UTC)
+// ---------------------------------------------------------------------------
+const AI_USAGE_PREFIX = "aiUsage";
+const QUOTA_NEURONI_CLOUDFLARE = 10000;
+const RESET_QUOTA_AI = "00:00 UTC";
+const PROVIDER_AI = ["cloudflare", "gemini", "groq"];
+const LIMITI_AI_DEFAULT = { cloudflare: 0, gemini: 0, groq: 0 };
+
+let cacheUsoAI = { ts: 0, giorno: "", dati: null };
+
+function numeroLimiteAI(valore) {
+  const n = Math.floor(Number(valore));
+  return Number.isFinite(n) && n > 0 ? n : 0;
+}
+
+function limitiAI(impostazioni) {
+  const grezzi =
+    impostazioni?.limiti && typeof impostazioni.limiti === "object"
+      ? impostazioni.limiti
+      : {};
+  const limiti = {};
+  for (const nome of PROVIDER_AI) {
+    limiti[nome] = numeroLimiteAI(grezzi[nome] ?? LIMITI_AI_DEFAULT[nome]);
+  }
+  return limiti;
+}
+
+function usoAIBase(giorno = oggiIso()) {
+  return {
+    giorno,
+    cloudflare: {
+      chiamate: 0,
+      token: 0,
+      errori: 0,
+      esaurito: false,
+      esauritoAt: "",
+      ultimoErrore: "",
+    },
+    gemini: { chiamate: 0, token: 0, errori: 0 },
+    groq: { chiamate: 0, token: 0, errori: 0 },
+    sostituzioni: 0,
+    aggiornatoAt: "",
+  };
+}
+
+function normalizzaUsoAI(dati, giorno) {
+  const base = usoAIBase(giorno);
+  const sorgente = dati && typeof dati === "object" ? dati : {};
+  for (const nome of PROVIDER_AI) {
+    const voce =
+      sorgente[nome] && typeof sorgente[nome] === "object" ? sorgente[nome] : {};
+    base[nome] = {
+      ...base[nome],
+      chiamate: Math.max(0, Math.floor(Number(voce.chiamate) || 0)),
+      token: Math.max(0, Math.floor(Number(voce.token) || 0)),
+      errori: Math.max(0, Math.floor(Number(voce.errori) || 0)),
+    };
+    if (nome === "cloudflare") {
+      base.cloudflare.esaurito = voce.esaurito === true;
+      base.cloudflare.esauritoAt = String(voce.esauritoAt || "");
+      base.cloudflare.ultimoErrore = String(voce.ultimoErrore || "").slice(0, 200);
+    }
+  }
+  base.sostituzioni = Math.max(0, Math.floor(Number(sorgente.sostituzioni) || 0));
+  base.aggiornatoAt = String(sorgente.aggiornatoAt || "");
+  return base;
+}
+
+async function caricaUsoAI(env, forza = false) {
+  const giorno = oggiIso();
+  const adesso = Date.now();
+  if (
+    !forza &&
+    cacheUsoAI.dati &&
+    cacheUsoAI.giorno === giorno &&
+    adesso - cacheUsoAI.ts < 30000
+  ) {
+    return cacheUsoAI.dati;
+  }
+  let salvato = null;
+  try {
+    salvato = await fsLeggiDocumento(env, `${AI_USAGE_PREFIX}/${giorno}`);
+  } catch (errore) {
+    console.warn("Consumi AI non letti:", errore.message);
+    if (cacheUsoAI.dati && cacheUsoAI.giorno === giorno) return cacheUsoAI.dati;
+  }
+  const dati = normalizzaUsoAI(salvato, giorno);
+  cacheUsoAI = { ts: adesso, giorno, dati };
+  return dati;
+}
+
+async function registraUsoAI(env, provider, evento = {}) {
+  try {
+    const giorno = oggiIso();
+    const uso = await caricaUsoAI(env);
+    const voce = uso[provider];
+    if (!voce) return;
+    voce.chiamate += 1;
+    voce.token += Math.max(0, Math.round(Number(evento.token) || 0));
+    if (evento.errore) voce.errori += 1;
+    if (provider === "cloudflare" && evento.esaurito) {
+      voce.esaurito = true;
+      voce.esauritoAt = new Date().toISOString();
+      voce.ultimoErrore = String(evento.messaggio || "").slice(0, 200);
+    }
+    if (evento.sostituzione) {
+      uso.sostituzioni = Number(uso.sostituzioni || 0) + 1;
+    }
+    uso.aggiornatoAt = new Date().toISOString();
+    cacheUsoAI = { ts: Date.now(), giorno, dati: uso };
+    await fsSalvaDocumento(env, `${AI_USAGE_PREFIX}/${giorno}`, uso);
+  } catch (errore) {
+    console.warn("Consumi AI non salvati:", errore.message);
+  }
+}
+
+function contaTokenAI(usage, testi = []) {
+  const diretto = Number(
+    usage?.total_tokens ??
+      usage?.totalTokens ??
+      usage?.totalTokenCount ??
+      usage?.total_token_count
+  );
+  if (Number.isFinite(diretto) && diretto > 0) return Math.round(diretto);
+  const prompt = Number(usage?.prompt_tokens ?? usage?.promptTokens);
+  const completion = Number(
+    usage?.completion_tokens ?? usage?.completionTokens
+  );
+  if (Number.isFinite(prompt) && Number.isFinite(completion)) {
+    return Math.round(prompt + completion);
+  }
+  const caratteri = testi.reduce(
+    (totale, testo) => totale + String(testo || "").length,
+    0
+  );
+  return Math.ceil(caratteri / 4);
+}
+
+function limiteRaggiuntoAI(voce, limite) {
+  const massimo = Number(limite) || 0;
+  return massimo > 0 && Number(voce?.chiamate || 0) >= massimo;
 }
 
 async function chiamaGemini(config, systemPrompt, userContent, opzioni = {}) {
@@ -1439,7 +1585,10 @@ async function chiamaGemini(config, systemPrompt, userContent, opzioni = {}) {
   const parti = dati?.candidates?.[0]?.content?.parts || [];
   const testo = parti.map((p) => p?.text || "").join("").trim();
   if (!testo) throw new Error("Gemini non ha restituito testo.");
-  return testo;
+  return {
+    testo,
+    token: contaTokenAI(dati?.usageMetadata, [systemPrompt, userContent, testo]),
+  };
 }
 
 async function chiamaGroq(config, systemPrompt, userContent, opzioni = {}) {
@@ -1469,16 +1618,31 @@ async function chiamaGroq(config, systemPrompt, userContent, opzioni = {}) {
     dati?.choices?.[0]?.message?.content ?? dati?.choices?.[0]?.text ?? ""
   ).trim();
   if (!testo) throw new Error("Groq non ha restituito testo.");
-  return testo;
+  return {
+    testo,
+    token: contaTokenAI(dati?.usage, [systemPrompt, userContent, testo]),
+  };
 }
 
 // Prova i provider in ordine: Cloudflare Workers AI, Google Gemini, Groq.
-// Se un provider fallisce o restituisce testo vuoto, passa automaticamente
-// al successivo. Lancia un errore solo se nessun provider funziona.
+// Se Cloudflare esaurisce la quota o raggiunge il limite giornaliero, le
+// riserve con chiave API si attivano da sole e restano in uso fino al giorno
+// successivo (00:00 UTC). Se una riserva non risponde, si passa all'altra.
 async function estraiTestoAI(env, systemPrompt, userContent, opzioni = {}) {
   const errori = [];
+  const impostazioni = await caricaImpostazioniAI(env);
+  const uso = await caricaUsoAI(env);
+  const limiti = limitiAI(impostazioni);
+  let cloudflareNonDisponibile = Boolean(uso.cloudflare?.esaurito);
 
-  if (env.AI) {
+  if (!env.AI) {
+    cloudflareNonDisponibile = true;
+  } else if (uso.cloudflare?.esaurito) {
+    // Quota già esaurita oggi: si usano direttamente le riserve.
+  } else if (limiteRaggiuntoAI(uso.cloudflare, limiti.cloudflare)) {
+    errori.push(`Cloudflare: limite giornaliero raggiunto (${limiti.cloudflare})`);
+    cloudflareNonDisponibile = true;
+  } else {
     for (const modello of MODELLI_AI) {
       try {
         const risultato = await env.AI.run(modello, {
@@ -1498,42 +1662,69 @@ async function estraiTestoAI(env, systemPrompt, userContent, opzioni = {}) {
             ? contenuto.trim()
             : String(contenuto || "").trim();
         if (testo) {
+          const token = contaTokenAI(risultato?.usage, [
+            systemPrompt,
+            userContent,
+            testo,
+          ]);
+          await registraUsoAI(env, "cloudflare", { token });
           return { testo, modello: `cloudflare/${modello}` };
         }
         errori.push(`${modello}: risposta vuota`);
+        await registraUsoAI(env, "cloudflare", { errore: true });
       } catch (errore) {
-        errori.push(`${modello}: ${errore?.message || errore}`);
-        console.warn(`Modello ${modello} non disponibile:`, errore?.message);
-        if (/free allocation|4006|quota|neurons/i.test(errore?.message || "")) break;
+        const messaggio = String(errore?.message || errore || "");
+        errori.push(`${modello}: ${messaggio}`);
+        console.warn(`Modello ${modello} non disponibile:`, messaggio);
+        const quotaEsaurita = /free allocation|4006|quota|neurons/i.test(
+          messaggio
+        );
+        await registraUsoAI(env, "cloudflare", {
+          errore: true,
+          esaurito: quotaEsaurita,
+          messaggio,
+        });
+        if (quotaEsaurita) {
+          cloudflareNonDisponibile = true;
+          break;
+        }
       }
     }
+    if (errori.length > 0) cloudflareNonDisponibile = true;
   }
 
-  const impostazioni = await caricaImpostazioniAI(env);
-  const gemini = configProviderAI(impostazioni, "gemini", "gemini-3.1-flash-lite");
-  if (gemini.abilitato && gemini.apiKey) {
+  const riserve = [
+    ["gemini", "gemini-3.1-flash-lite", chiamaGemini],
+    ["groq", "openai/gpt-oss-120b", chiamaGroq],
+  ];
+  for (const [nome, modelloDefault, chiama] of riserve) {
+    const config = configProviderAI(impostazioni, nome, modelloDefault);
+    if (!config.abilitato || !config.apiKey) continue;
+    if (limiteRaggiuntoAI(uso[nome], limiti[nome])) {
+      errori.push(`${nome}: limite giornaliero raggiunto (${limiti[nome]})`);
+      continue;
+    }
     try {
-      const testo = await chiamaGemini(
-        gemini,
+      const esito = await chiama(
+        config,
         systemPrompt,
         userContent,
         opzioni
       );
-      if (testo) return { testo, modello: `gemini/${gemini.modello}` };
+      if (esito?.testo) {
+        await registraUsoAI(env, nome, {
+          token: esito.token,
+          sostituzione: cloudflareNonDisponibile,
+        });
+        return { testo: esito.testo, modello: `${nome}/${config.modello}` };
+      }
+      errori.push(`${nome}: risposta vuota`);
+      await registraUsoAI(env, nome, { errore: true });
     } catch (errore) {
-      errori.push(`Gemini: ${errore?.message || errore}`);
-      console.warn("Gemini non disponibile:", errore?.message);
-    }
-  }
-
-  const groq = configProviderAI(impostazioni, "groq", "openai/gpt-oss-120b");
-  if (groq.abilitato && groq.apiKey) {
-    try {
-      const testo = await chiamaGroq(groq, systemPrompt, userContent, opzioni);
-      if (testo) return { testo, modello: `groq/${groq.modello}` };
-    } catch (errore) {
-      errori.push(`Groq: ${errore?.message || errore}`);
-      console.warn("Groq non disponibile:", errore?.message);
+      const messaggio = String(errore?.message || errore || "");
+      errori.push(`${nome}: ${messaggio}`);
+      console.warn(`${nome} non disponibile:`, messaggio);
+      await registraUsoAI(env, nome, { errore: true });
     }
   }
 
@@ -3639,7 +3830,7 @@ async function estraiExcelConAI(env, gruppo) {
   } catch (errore) {
     const messaggio = errore?.message || String(errore);
     console.warn("Estrazione Excel con AI non riuscita:", messaggio);
-    if (/allocation|subrequests|deprecated|quota|free allocation|neurons|4006/i.test(messaggio)) {
+    if (/allocation|subrequests|deprecated|quota|free allocation|neurons|4006|limite giornaliero/i.test(messaggio)) {
       const definitivo = new Error(messaggio);
       definitivo.definitivo = true;
       throw definitivo;
@@ -5767,6 +5958,53 @@ export default {
       }
     }
 
+    if (url.pathname === "/api/ai/uso" && request.method === "GET") {
+      const admin = await verificaAdmin(request, env);
+      if (admin.errore) return admin.errore;
+
+      const giorno = oggiIso();
+      const uso = await caricaUsoAI(env, true);
+      const impostazioni = await caricaImpostazioniAI(env, true);
+      const limiti = limitiAI(impostazioni);
+      const gemini = configProviderAI(
+        impostazioni,
+        "gemini",
+        "gemini-3.1-flash-lite"
+      );
+      const groq = configProviderAI(
+        impostazioni,
+        "groq",
+        "openai/gpt-oss-120b"
+      );
+      return rispostaJson({
+        ok: true,
+        giorno,
+        adesso: new Date().toISOString(),
+        uso,
+        limiti,
+        cloudflare: {
+          disponibile: Boolean(env.AI),
+          esaurito: uso.cloudflare?.esaurito === true,
+          limiteRaggiunto: limiteRaggiuntoAI(
+            uso.cloudflare,
+            limiti.cloudflare
+          ),
+          quotaNeuroniGiorno: QUOTA_NEURONI_CLOUDFLARE,
+          reset: RESET_QUOTA_AI,
+        },
+        riserve: {
+          gemini: {
+            configurata: Boolean(gemini.apiKey),
+            modello: gemini.modello,
+          },
+          groq: {
+            configurata: Boolean(groq.apiKey),
+            modello: groq.modello,
+          },
+        },
+      });
+    }
+
     if (url.pathname === "/api/ai/test" && request.method === "POST") {
       const admin = await verificaAdmin(request, env);
       if (admin.errore) return admin.errore;
@@ -5799,9 +6037,10 @@ export default {
             apiKey,
             modello: modelloRichiesto || "gemini-3.1-flash-lite",
           };
-          testo = await chiamaGemini(config, systemPrompt, userContent, {
+          const esito = await chiamaGemini(config, systemPrompt, userContent, {
             maxTokens: 100,
           });
+          testo = esito.testo;
           modello = `gemini/${config.modello}`;
         } else if (provider === "groq") {
           const config = {
@@ -5809,9 +6048,10 @@ export default {
             apiKey,
             modello: modelloRichiesto || "openai/gpt-oss-120b",
           };
-          testo = await chiamaGroq(config, systemPrompt, userContent, {
+          const esito = await chiamaGroq(config, systemPrompt, userContent, {
             maxTokens: 100,
           });
+          testo = esito.testo;
           modello = `groq/${config.modello}`;
         } else {
           return rispostaJson(

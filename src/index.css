@@ -246,6 +246,30 @@ textarea:focus {
   margin-top: 12px;
 }
 
+.ai-consumi {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 12px;
+  margin: 12px 0;
+}
+
+.ai-consumi__voce {
+  border: 1px solid var(--bordo);
+  border-radius: 12px;
+  padding: 12px;
+  background: var(--carta);
+}
+
+.ai-consumi__voce p {
+  margin: 4px 0;
+  font-size: 0.92rem;
+}
+
+.ai-consumi__voce--esaurito {
+  border-color: var(--no);
+  background: #fdecec;
+}
+
 .alert {
   margin: 8px 0;
   padding: 10px 12px;
