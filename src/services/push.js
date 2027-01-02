@@ -14,6 +14,7 @@ import { percorsoDettaglio } from "../utils/helpers";
 const VAPID_PUBLIC_KEY = import.meta.env.VITE_VAPID_PUBLIC_KEY || "";
 const SW_URL = "/push-sw.js";
 const DEVICE_KEY = "affitto_push_device";
+let ascoltoCambioSottoscrizione = false;
 
 export function infoDispositivo() {
   const ua =
@@ -93,8 +94,11 @@ async function sottoscrizioneEsistente() {
 }
 
 async function salvaDispositivo(uid, sottoscrizione) {
-  const dati = sottoscrizione.toJSON ? sottoscrizione.toJSON() : {};
-  const endpoint = dati.endpoint || sottoscrizione.endpoint;
+  const dati =
+    typeof sottoscrizione?.toJSON === "function"
+      ? sottoscrizione.toJSON()
+      : sottoscrizione || {};
+  const endpoint = dati.endpoint || "";
   const p256dh = dati.keys?.p256dh;
   const authKey = dati.keys?.auth;
 
@@ -200,6 +204,31 @@ export async function statoNotifichePush() {
   return { supportata: true, permesso, attivo, daRinnovare, dispositivo };
 }
 
+// Il service worker avvisa quando il browser rinnova la sottoscrizione push:
+// salviamo subito il nuovo indirizzo per l'utente collegato.
+function ascoltaCambioSottoscrizione() {
+  if (
+    ascoltoCambioSottoscrizione ||
+    typeof navigator === "undefined" ||
+    !("serviceWorker" in navigator)
+  ) {
+    return;
+  }
+  ascoltoCambioSottoscrizione = true;
+
+  navigator.serviceWorker.addEventListener("message", (event) => {
+    const dati = event.data;
+    if (dati?.type !== "push-subscription-changed" || !dati.subscription) return;
+
+    const utente = auth.currentUser;
+    if (!utente) return;
+
+    salvaDispositivo(utente.uid, dati.subscription).catch((error) => {
+      console.error("Nuova sottoscrizione push non salvata", error);
+    });
+  });
+}
+
 export async function attivaNotifichePush() {
   const dispositivo = infoDispositivo();
 
@@ -218,6 +247,8 @@ export async function attivaNotifichePush() {
   if (!auth.currentUser) {
     throw new Error("Devi accedere per attivare le notifiche push.");
   }
+
+  ascoltaCambioSottoscrizione();
 
   let permesso = Notification.permission;
   if (permesso !== "granted") {
@@ -274,6 +305,7 @@ export async function disattivaNotifichePush() {
 // la ricollega all'utente che ha appena fatto accesso.
 export async function sincronizzaNotifichePush(uid) {
   if (!uid || !supportoPush()) return;
+  ascoltaCambioSottoscrizione();
   if (Notification.permission !== "granted") return;
 
   try {
@@ -311,6 +343,28 @@ const TITOLI = {
   edit: "✏️ Annuncio modificato",
   service: "📢 Comunicazione di servizio",
 };
+
+// Tag delle notifiche: con lo stesso tag la nuova notifica sostituisce
+// quella vecchia dello stesso annuncio o tipo, senza riempire il telefono.
+const TAG_NOTIFICHE = {
+  contact: "contatto",
+  favorite: "preferiti",
+  edit: "modifica",
+  decision: "decisione",
+  service: "servizio",
+  renew: "rinnovo",
+};
+
+function tagNotifica(notifica) {
+  const base = String(notifica.tag || TAG_NOTIFICHE[notifica.type] || "").trim();
+  if (!base) return "";
+
+  const suffisso = notifica.listingId
+    ? `-${String(notifica.listingId).replace(/[^A-Za-z0-9]/g, "").slice(0, 16)}`
+    : "";
+
+  return `${base}${suffisso}`.replace(/[^A-Za-z0-9_-]/g, "").slice(0, 40);
+}
 
 function titoloNotifica({ type, decision, message }) {
   if (type === "decision") {
@@ -367,11 +421,13 @@ export async function inviaNotificaPush(notifica) {
   if (!notifica?.userId) return;
 
   try {
+    const tag = tagNotifica(notifica);
     await addDoc(collection(db, "pushJobs"), {
       userId: notifica.userId,
       title: String(notifica.titolo || titoloNotifica(notifica)).slice(0, 120),
       body: String(notifica.message || "").slice(0, 300),
       url: String(notifica.url || urlNotifica(notifica)).slice(0, 200),
+      ...(tag ? { tag } : {}),
       createdAt: serverTimestamp(),
     });
   } catch (error) {

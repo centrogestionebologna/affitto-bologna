@@ -135,6 +135,7 @@ export async function inviaNotificaAdmin(chiave, messaggio, opzioni = {}) {
           titolo: `${tipo.icona} ${tipo.etichetta}`,
           message: testo,
           url,
+          tag: `admin-${chiave}`,
         });
       })
     );

@@ -19,15 +19,57 @@ self.addEventListener("push", (event) => {
   }
 
   const title = data.title || "Affitto Bologna";
+  const tag = data.tag ? String(data.tag) : undefined;
   const options = {
     body: data.body || "",
     icon: "/icons/icon-192.png",
     badge: "/icons/badge-96.png",
-    tag: data.tag || undefined,
+    tag,
+    // Con un tag la notifica sostituisce la precedente e torna a suonare.
+    renotify: Boolean(tag),
+    lang: "it",
     data: { url: data.url || "/" },
   };
 
   event.waitUntil(self.registration.showNotification(title, options));
+});
+
+// Se il browser rinnova la sottoscrizione push (per esempio su iPhone),
+// si iscrive di nuovo e avvisa le pagine aperte di salvare il nuovo indirizzo.
+self.addEventListener("pushsubscriptionchange", (event) => {
+  event.waitUntil(
+    (async () => {
+      let nuova = event.newSubscription || null;
+      const vecchia = event.oldSubscription;
+
+      if (!nuova) {
+        const chiave =
+          vecchia?.options?.applicationServerKey ||
+          event.newSubscription?.options?.applicationServerKey;
+        if (!chiave) return;
+        try {
+          nuova = await self.registration.pushManager.subscribe({
+            userVisibleOnly: true,
+            applicationServerKey: chiave,
+          });
+        } catch {
+          return;
+        }
+      }
+
+      const dati = nuova.toJSON ? nuova.toJSON() : nuova;
+      const finestre = await self.clients.matchAll({
+        type: "window",
+        includeUncontrolled: true,
+      });
+      for (const client of finestre) {
+        client.postMessage({
+          type: "push-subscription-changed",
+          subscription: dati,
+        });
+      }
+    })()
+  );
 });
 
 self.addEventListener("notificationclick", (event) => {

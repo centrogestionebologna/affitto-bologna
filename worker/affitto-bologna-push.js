@@ -677,6 +677,8 @@ async function dispatchPushQueue(env, db) {
   for (const job of jobs) {
     if (summary.sent >= MAX_SENDS) break;
     const data = job.data || {};
+    let successi = 0;
+    let temporanei = 0;
 
     try {
       if (data.userId) {
@@ -696,14 +698,18 @@ async function dispatchPushQueue(env, db) {
             summary.sent += 1;
             try {
               const status = await sendWebPush(env, device, message);
-              if (status === 404 || status === 410) {
+              if (status >= 200 && status < 300) {
+                successi += 1;
+              } else if (status === 404 || status === 410) {
                 dead.push({ uid: data.userId, deviceId });
-              } else if (status < 200 || status >= 300) {
+              } else {
                 summary.failed += 1;
+                temporanei += 1;
                 console.warn(`Push rifiutata (${status}) per ${data.userId}`);
               }
             } catch (error) {
               summary.failed += 1;
+              temporanei += 1;
               console.warn(`Push non inviata (${job.id})`, error.message);
             }
           }
@@ -711,7 +717,24 @@ async function dispatchPushQueue(env, db) {
       }
     } catch (error) {
       summary.failed += 1;
+      temporanei += 1;
       console.warn(`Notifica ${job.id} non processata`, error.message);
+    }
+
+    // Se nessun dispositivo ha ricevuto la notifica per un errore
+    // temporaneo (rete o push service), riprova nei prossimi giri.
+    const tentativi = Number(data.tentativi || 0);
+    if (successi === 0 && temporanei > 0 && tentativi < 2) {
+      try {
+        await db.update(
+          `pushJobs/${job.id}`,
+          { tentativi: tentativi + 1, ultimoTentativoAt: new Date() },
+          job.updateTime
+        );
+        continue;
+      } catch (error) {
+        console.warn(`Notifica ${job.id} non rimessa in coda`, error.message);
+      }
     }
 
     try {
@@ -865,29 +888,25 @@ async function preparaInfoChat(db, env, message) {
           listingType === "roommateAds"
             ? `/coinquilino/${data.listingId}`
             : `/annuncio/${data.listingId}`,
+        tag: "annunci",
       },
     };
   }
 
   if (!testo) return null;
   const autore = cleanText(data.senderName, 60);
-  const corpo =
-    data.guest || !data.senderId
-      ? autore
-        ? `${autore}: ${testo}`
-        : `Ospite: ${testo}`
-      : autore
-        ? `${autore}: ${testo}`
-        : testo;
+  const ospite = data.guest === true || !data.senderId;
+  const corpo = autore ? testo : ospite ? `Ospite: ${testo}` : testo;
 
   return {
     kind: "chat",
     senderId: data.senderId || "",
     info: { tipo: "chat" },
     messaggio: {
-      title: "💬 Nuovo messaggio in chat",
+      title: autore ? `💬 ${autore}` : "💬 Nuovo messaggio in chat",
       body: corpo,
       url: "/chat",
+      tag: "chat",
     },
   };
 }
